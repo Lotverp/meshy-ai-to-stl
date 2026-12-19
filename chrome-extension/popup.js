@@ -163,8 +163,16 @@ convertButton.addEventListener("click", async () => {
     const buffer = await fetchArrayBuffer(url);
     setBusy(true, format === "glb" ? "Decoding GLB..." : `Decoding and converting to ${format.toUpperCase()}...`);
     const output = await convertInSandbox(buffer, format);
-    const mimeTypes = { stl: "model/stl", obj: "model/obj", glb: "model/gltf-binary" };
-    await downloadBlob(new Blob([output], { type: mimeTypes[format] }), `${baseNameFromUrl(url)}.${format}`);
+    const mimeTypes = {
+      stl: "model/stl",
+      "3mf": "model/3mf",
+      obj: "model/obj",
+      glb: "model/gltf-binary",
+      fbx: "application/octet-stream",
+      usdz: "model/vnd.usdz+zip",
+      dxf: "application/dxf",
+    };
+    await downloadBlob(new Blob([output], { type: mimeTypes[format] || "application/octet-stream" }), `${baseNameFromUrl(url)}.${format}`);
     statusEl.textContent = `${format.toUpperCase()} generated.`;
   } catch (error) {
     statusEl.textContent = `Error: ${error.message}`;

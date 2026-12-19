@@ -2,14 +2,14 @@
 Support me if you want and I saved you some money :D
 # Meshy To STL
 
-Meshy To STL is a Chrome extension that finds `.meshy` files loaded by the current browser tab and converts them to STL, OBJ, or GLB files.
+Meshy To STL is a Chrome extension that finds `.meshy` files loaded by the current browser tab and converts them to STL, 3MF, OBJ, GLB, FBX, USDZ, or DXF files.
 
 ## Features
 
 - Detects `.meshy` files from the current page network activity.
 - Also checks browser resource entries from `performance.getEntriesByType("resource")`.
 - Converts Meshy encrypted model files locally in the browser.
-- Exports binary STL for 3D printing, OBJ for 3D editors, or the decoded GLB model.
+- Exports binary STL and 3MF for 3D printing, OBJ and FBX (ASCII 7.4) for 3D editors/game engines, USDZ for Apple AR, DXF for CAD, or the decoded GLB model.
 - Does not commit Meshy's loader files to this repository.
 
 ## Installation
