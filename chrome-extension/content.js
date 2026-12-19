@@ -1,6 +1,6 @@
 const SUPPORTED_FORMATS = new Set(["stl", "3mf", "obj", "glb", "fbx", "usdz", "dxf"]);
 const KNOWN_FORMATS = new Set([...SUPPORTED_FORMATS, "blend"]);
-const STATUS_ID = "meshy-to-stl-modal-status";
+const TOAST_ID = "meshy-to-stl-toast-host";
 const FORMAT_REGEX = /^(glb|obj|fbx|stl|3mf|usdz|dxf|blend)$/i;
 
 function collectMeshyLinks() {
@@ -109,32 +109,52 @@ function readSelectedFormat(container) {
   return null;
 }
 
-function getStatusEl(button) {
-  const wrapper = button.parentElement;
-  if (!wrapper) return null;
-  let status = wrapper.querySelector(`#${STATUS_ID}`);
-  if (!status) {
-    status = document.createElement("div");
-    status.id = STATUS_ID;
-    status.style.cssText = [
-      "margin-top:8px",
-      "font-size:12px",
-      "line-height:1.35",
-      "text-align:center",
-      "color:#c5ff41",
-      "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif",
-      "word-break:break-word",
-    ].join(";");
-    wrapper.append(status);
-  }
-  return status;
-}
+let toastTimer = null;
 
-function showStatus(button, text, isError = false) {
-  const status = getStatusEl(button);
-  if (!status) return;
-  status.textContent = text;
-  status.style.color = isError ? "#ff7b7b" : "#c5ff41";
+function showStatus(_button, text, isError = false) {
+  let host = document.getElementById(TOAST_ID);
+  if (!host) {
+    host = document.createElement("div");
+    host.id = TOAST_ID;
+    host.style.cssText = "position:fixed;bottom:20px;right:20px;z-index:2147483647;pointer-events:none;";
+    const shadow = host.attachShadow({ mode: "open" });
+    shadow.innerHTML = `
+      <style>
+        .toast {
+          pointer-events: auto;
+          max-width: 340px;
+          padding: 10px 14px;
+          border-radius: 10px;
+          background: #17191f;
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+          font-size: 13px;
+          line-height: 1.4;
+          color: #c5ff41;
+          word-break: break-word;
+        }
+        .toast.error {
+          color: #ff8a8a;
+          border-color: rgba(255, 123, 123, 0.4);
+        }
+      </style>
+      <div class="toast" id="msg"></div>
+    `;
+    document.body.append(host);
+  }
+
+  const msg = host.shadowRoot.getElementById("msg");
+  msg.textContent = text;
+  msg.classList.toggle("error", isError);
+  host.style.display = "block";
+
+  clearTimeout(toastTimer);
+  if (isError || text.startsWith("✓")) {
+    toastTimer = setTimeout(() => {
+      host.style.display = "none";
+    }, isError ? 5000 : 2800);
+  }
 }
 
 function hideProBadgeNear(button) {
@@ -142,7 +162,7 @@ function hideProBadgeNear(button) {
   if (!wrapper) return;
   const searchRoot = wrapper.parentElement || wrapper;
   for (const el of searchRoot.querySelectorAll("span, div")) {
-    if (el === button || el.contains(button) || el.id === STATUS_ID) continue;
+    if (el === button || el.contains(button)) continue;
     const text = (el.textContent || "").trim();
     if (/^PRO$/i.test(text) && el.children.length === 0) {
       el.style.display = "none";
