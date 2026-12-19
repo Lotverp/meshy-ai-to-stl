@@ -10,6 +10,7 @@
   "permissions": [
     "activeTab",
     "downloads",
+    "offscreen",
     "scripting",
     "webRequest"
   ],
