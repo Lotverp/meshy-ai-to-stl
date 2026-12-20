@@ -21,14 +21,22 @@ function compareVersions(a, b) {
 }
 
 async function getStoredUpdateState() {
+  const currentVersion = chrome.runtime.getManifest().version;
   const res = await chrome.storage.local.get(UPDATE_STORAGE_KEY);
-  return res?.[UPDATE_STORAGE_KEY] || {
-    currentVersion: chrome.runtime.getManifest().version,
+  const stored = res?.[UPDATE_STORAGE_KEY] || {
+    currentVersion,
     latestVersion: null,
     updateAvailable: false,
     checkedAt: null,
     notifiedVersion: null,
   };
+  const updateAvailable = Boolean(
+    stored.latestVersion && compareVersions(stored.latestVersion, currentVersion) > 0
+  );
+  if (!updateAvailable && stored.updateAvailable) {
+    await setActionUpdateBadge(false);
+  }
+  return { ...stored, currentVersion, updateAvailable };
 }
 
 async function setActionUpdateBadge(available) {
@@ -71,9 +79,9 @@ async function checkForUpdates({ notify = true } = {}) {
       chrome.notifications.create(UPDATE_NOTIFICATION_ID, {
         type: "basic",
         iconUrl: "assets/icon-128.png",
-        title: "Meshy To STL — Aggiornamento disponibile",
-        message: `Nuova versione v${latestVersion} disponibile (attuale: v${currentVersion}).`,
-        buttons: [{ title: "Aggiorna ora" }],
+        title: "Meshy To STL — Update available",
+        message: `New version v${latestVersion} is available (current: v${currentVersion}).`,
+        buttons: [{ title: "Update now" }],
         priority: 2,
       });
     }
@@ -142,7 +150,7 @@ async function performAutoUpdate() {
       mode: "fallback",
       needsNativeHost: true,
       releasesUrl: UPDATE_REPO_URL,
-      error: "Per aggiornare in un clic senza passaggi manuali, esegui una volta native-updater/install.sh. Nel frattempo è stato scaricato lo ZIP dell'ultima versione.",
+      error: "To enable one-click auto-updates, run native-updater/install.sh once. The latest ZIP archive has been downloaded as a fallback.",
     };
   }
 }

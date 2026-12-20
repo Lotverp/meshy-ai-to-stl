@@ -10,6 +10,18 @@ const updateSubtitle = document.getElementById("update-subtitle");
 const updateNowBtn = document.getElementById("update-now-btn");
 const versionLabel = document.getElementById("version-label");
 const checkUpdateBtn = document.getElementById("check-update-btn");
+const updateCheckNote = document.getElementById("update-check-note");
+
+function compareVersions(a, b) {
+  const pa = String(a || "0").split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || "0").split(".").map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff > 0 ? 1 : -1;
+  }
+  return 0;
+}
 
 function shortName(url) {
   try {
@@ -106,31 +118,36 @@ async function updateStatus() {
 
     if (count > 0) {
       dot.classList.add("ready");
+      badge.hidden = false;
       badge.classList.add("ready");
-      badge.textContent = count === 1 ? "1 model ready" : `${count} models ready`;
+      badge.textContent = count === 1 ? "1 ready" : `${count} ready`;
     } else if (/meshy\.ai/i.test(tab.url || "")) {
       dot.classList.add("ready");
-      badge.textContent = "On meshy.ai";
+      badge.hidden = true;
     } else {
-      badge.textContent = "Open meshy.ai";
+      dot.classList.remove("ready");
+      badge.hidden = true;
     }
   } catch {
-    badge.textContent = "Ready";
+    badge.hidden = true;
   }
 }
 
 function renderUpdateState(state) {
-  const current = state?.currentVersion || chrome.runtime.getManifest().version;
+  const current = chrome.runtime.getManifest().version;
   versionLabel.textContent = `v${current}`;
 
-  if (state?.updateAvailable && state.latestVersion) {
+  const hasNewer = Boolean(state?.latestVersion && compareVersions(state.latestVersion, current) > 0);
+  if (hasNewer) {
     updateBanner.hidden = false;
-    updateTitle.textContent = `Aggiornamento v${state.latestVersion}`;
-    updateSubtitle.textContent = `Versione attuale: v${current}`;
+    updateTitle.textContent = `Update available: v${state.latestVersion}`;
+    updateSubtitle.textContent = `Current version: v${current}`;
     updateNowBtn.disabled = false;
-    updateNowBtn.textContent = "Aggiorna";
+    updateNowBtn.textContent = "Update";
+    if (updateCheckNote) updateCheckNote.textContent = `v${state.latestVersion} available`;
   } else {
     updateBanner.hidden = true;
+    if (updateCheckNote) updateCheckNote.textContent = "Up to date";
   }
 }
 
@@ -139,28 +156,31 @@ async function initUpdateUI() {
   versionLabel.textContent = `v${current}`;
 
   const res = await chrome.runtime.sendMessage({ type: "get-update-state" }).catch(() => null);
-  if (res?.state) renderUpdateState(res.state);
+  renderUpdateState(res?.state || null);
 
   checkUpdateBtn.addEventListener("click", async () => {
     checkUpdateBtn.disabled = true;
     const prevText = checkUpdateBtn.textContent;
-    checkUpdateBtn.textContent = "Controllo...";
+    checkUpdateBtn.textContent = "Checking...";
     try {
       const checkRes = await chrome.runtime.sendMessage({ type: "check-for-updates" });
       if (checkRes?.state) {
         renderUpdateState(checkRes.state);
-        if (checkRes.state.updateAvailable) {
-          checkUpdateBtn.textContent = `v${checkRes.state.latestVersion} trovata`;
+        const hasNewer = Boolean(
+          checkRes.state.latestVersion && compareVersions(checkRes.state.latestVersion, current) > 0
+        );
+        if (hasNewer) {
+          checkUpdateBtn.textContent = `v${checkRes.state.latestVersion} found`;
         } else if (checkRes.state.error) {
-          checkUpdateBtn.textContent = "Errore controllo";
+          checkUpdateBtn.textContent = "Check failed";
         } else {
-          checkUpdateBtn.textContent = "Già aggiornata";
+          checkUpdateBtn.textContent = "Up to date";
         }
       } else {
         checkUpdateBtn.textContent = prevText;
       }
     } catch {
-      checkUpdateBtn.textContent = "Errore controllo";
+      checkUpdateBtn.textContent = "Check failed";
     } finally {
       setTimeout(() => {
         checkUpdateBtn.disabled = false;
@@ -171,23 +191,23 @@ async function initUpdateUI() {
 
   updateNowBtn.addEventListener("click", async () => {
     updateNowBtn.disabled = true;
-    updateNowBtn.textContent = "Aggiorno...";
-    updateSubtitle.textContent = "Scarico e applico l'aggiornamento...";
+    updateNowBtn.textContent = "Updating...";
+    updateSubtitle.textContent = "Downloading and applying update...";
     try {
       const result = await chrome.runtime.sendMessage({ type: "perform-auto-update" });
       if (result?.ok) {
-        updateTitle.textContent = "Aggiornata!";
-        updateSubtitle.textContent = "Ricarico l'estensione...";
+        updateTitle.textContent = "Updated!";
+        updateSubtitle.textContent = "Reloading extension...";
         updateNowBtn.textContent = "OK";
       } else {
-        updateTitle.textContent = "Download avviato";
-        updateSubtitle.textContent = result?.error || "Installa native-updater/install.sh per l'auto-aggiornamento completo.";
-        updateNowBtn.textContent = "Riprova";
+        updateTitle.textContent = "Download started";
+        updateSubtitle.textContent = result?.error || "Run native-updater/install.sh once for one-click auto-updates.";
+        updateNowBtn.textContent = "Retry";
         updateNowBtn.disabled = false;
       }
     } catch (err) {
-      updateSubtitle.textContent = `Errore: ${err.message}`;
-      updateNowBtn.textContent = "Riprova";
+      updateSubtitle.textContent = `Error: ${err.message}`;
+      updateNowBtn.textContent = "Retry";
       updateNowBtn.disabled = false;
     }
   });

@@ -98,8 +98,7 @@ function findDownloadSettingsContainer(button) {
   let node = button.parentElement;
   for (let depth = 0; depth < 8 && node && node !== document.body; depth++, node = node.parentElement) {
     const text = node.innerText || "";
-    if (/download settings/i.test(text)) return node;
-    if (/\bformat\b/i.test(text) && /\b(origin|resize|height|texture|rig|skeleton|animation|armature|t-pose|a-pose)\b/i.test(text)) {
+    if (/download settings/i.test(text) || (/\bformat\b/i.test(text) && /\b(origin|resize|height)\b/i.test(text))) {
       return node;
     }
   }
@@ -115,17 +114,32 @@ function readSelectedFormat(container) {
     if (KNOWN_FORMATS.has(selectedText)) return selectedText;
   }
 
-  // 2. Custom combobox / button dropdowns (Radix, Headless UI, etc.)
-  for (const el of container.querySelectorAll("[role='combobox'], button, [aria-haspopup='listbox']")) {
+  // 2. Explicitly selected pill / tab / radio / button inside the modal
+  const selectedSelector = [
+    "[aria-selected='true']",
+    "[aria-pressed='true']",
+    "[aria-checked='true']",
+    "[data-state='active']",
+    "[data-state='checked']",
+  ].join(",");
+  for (const el of container.querySelectorAll(selectedSelector)) {
     const text = (el.innerText || el.textContent || "").trim().toLowerCase();
     if (FORMAT_REGEX.test(text)) return text;
     const firstToken = text.split(/\s+/)[0];
     if (KNOWN_FORMATS.has(firstToken)) return firstToken;
   }
 
-  // 3. Element immediately following a "Format" label
-  const all = container.querySelectorAll("label, div, span, p");
-  for (const el of all) {
+  // 3. Custom combobox / listbox triggers
+  for (const el of container.querySelectorAll("[role='combobox'], [aria-haspopup='listbox']")) {
+    const text = (el.innerText || el.textContent || "").trim().toLowerCase();
+    if (FORMAT_REGEX.test(text)) return text;
+    const firstToken = text.split(/\s+/)[0];
+    if (KNOWN_FORMATS.has(firstToken)) return firstToken;
+  }
+
+  // 4. Element immediately following a "Format" label
+  const labels = container.querySelectorAll("label, div, span, p");
+  for (const el of labels) {
     const text = (el.textContent || "").trim();
     if (!/^format$/i.test(text)) continue;
     const next = el.nextElementSibling;
@@ -135,6 +149,12 @@ function readSelectedFormat(container) {
       const match = nextText.match(/\b(glb|obj|fbx|stl|3mf|usdz|dxf|blend)\b/i);
       if (match) return match[1].toLowerCase();
     }
+  }
+
+  // 5. Fallback: explicit single-format button whose text is exactly a format name
+  for (const el of container.querySelectorAll("button")) {
+    const text = (el.innerText || el.textContent || "").trim().toLowerCase();
+    if (FORMAT_REGEX.test(text)) return text;
   }
 
   return null;
@@ -217,6 +237,10 @@ let isBusy = false;
 
 async function handleModalDownloadClick(button, container) {
   if (isBusy) return;
+  if (!chrome.runtime?.id) {
+    showStatus(button, "Extension updated — please reload this page (F5) and try again.", true);
+    return;
+  }
   const format = readSelectedFormat(container);
 
   if (!format) {

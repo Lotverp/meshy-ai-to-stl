@@ -73,25 +73,31 @@ const readers = {
 
 const typeCounts = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT2: 4, MAT3: 9, MAT4: 16 };
 
-function readGlb(buffer) {
+const sharedTextDecoder = new TextDecoder();
+
+function readGlb(buffer, { jsonOnly = false } = {}) {
   const bytes = new Uint8Array(buffer);
   const view = new DataView(buffer);
-  if (new TextDecoder().decode(bytes.slice(0, 4)) !== "glTF" || view.getUint32(4, true) !== 2) {
+  if (bytes.length < 12 || view.getUint32(0, true) !== 0x46546c67 || view.getUint32(4, true) !== 2) {
     throw new Error("The decoder did not return a valid GLB.");
   }
 
   let offset = 12;
   let json;
   let bin;
-  while (offset < bytes.length) {
+  while (offset + 8 <= bytes.length) {
     const length = view.getUint32(offset, true);
-    const type = new TextDecoder().decode(bytes.slice(offset + 4, offset + 8));
-    const chunk = bytes.slice(offset + 8, offset + 8 + length);
-    if (type === "JSON") json = JSON.parse(new TextDecoder().decode(chunk));
-    if (type === "BIN\0") bin = chunk;
+    const type = view.getUint32(offset + 4, true);
+    const chunk = bytes.subarray(offset + 8, offset + 8 + length);
+    if (type === 0x4e4f534a) { // "JSON"
+      json = JSON.parse(sharedTextDecoder.decode(chunk));
+      if (jsonOnly) return { json, bin: null };
+    } else if (type === 0x004e4942) { // "BIN\0"
+      bin = chunk;
+    }
     offset += 8 + length;
   }
-  if (!json || !bin) throw new Error("GLB is missing JSON/BIN chunks.");
+  if (!json || (!jsonOnly && !bin)) throw new Error("GLB is missing JSON/BIN chunks.");
   return { json, bin };
 }
 
@@ -257,7 +263,7 @@ function readImageBytes(gltf, bin, imageIndex) {
     if (!bv) return null;
     const start = bv.byteOffset || 0;
     const length = bv.byteLength || 0;
-    const bytes = bin.slice(start, start + length);
+    const bytes = bin.subarray(start, start + length);
     const mime = image.mimeType || "image/png";
     return { bytes, mime, ext: imageExtFromMime(mime) };
   }
@@ -437,16 +443,21 @@ function extractSkins(gltf, bin) {
 }
 
 function inspectGlbFeatures(buffer) {
-  const { json } = readGlb(buffer);
-  const hasTextures = Boolean(
-    (json.images && json.images.length > 0) ||
-    (json.textures && json.textures.length > 0)
-  );
-  const hasRig = Boolean(
-    (json.skins && json.skins.length > 0) ||
-    (json.animations && json.animations.length > 0)
-  );
-  return { hasTextures, hasRig };
+  try {
+    const { json } = readGlb(buffer, { jsonOnly: true });
+    return {
+      hasTextures: Boolean(
+        (json.images && json.images.length > 0) ||
+        (json.textures && json.textures.length > 0)
+      ),
+      hasRig: Boolean(
+        (json.skins && json.skins.length > 0) ||
+        (json.animations && json.animations.length > 0)
+      ),
+    };
+  } catch {
+    return { hasTextures: false, hasRig: false };
+  }
 }
 
 function extractSceneData(buffer) {
@@ -542,55 +553,70 @@ function extractSceneData(buffer) {
 function glbToObjOrZip(buffer) {
   const { meshes, materials, textures } = extractSceneData(buffer);
   const useMtl = materials.length > 0 && textures.length > 0;
-  const lines = ["# Converted from Meshy GLB"];
-  if (useMtl) lines.push("mtllib model.mtl");
+  const writer = createChunkedTextWriter();
+  writer.write("# Converted from Meshy GLB\n");
+  if (useMtl) writer.write("mtllib model.mtl\n");
 
   let vertexOffset = 0;
   let normalOffset = 0;
   let uvOffset = 0;
 
   for (const mesh of meshes) {
-    lines.push(`o ${mesh.name}`);
+    writer.write(`o ${mesh.name}\n`);
     const mat = mesh.materialIndex !== null ? materials[mesh.materialIndex] : null;
-    if (useMtl && mat) lines.push(`usemtl ${mat.name}`);
+    if (useMtl && mat) writer.write(`usemtl ${mat.name}\n`);
 
     for (const v of mesh.vertices) {
-      lines.push(`v ${v[0]} ${v[1]} ${v[2]}`);
+      writer.write(`v ${v[0]} ${v[1]} ${v[2]}\n`);
     }
     if (mesh.uvs) {
       for (const uv of mesh.uvs) {
-        lines.push(`vt ${uv[0]} ${1 - uv[1]}`);
+        writer.write(`vt ${uv[0]} ${1 - uv[1]}\n`);
       }
     }
     if (mesh.normals) {
       for (const n of mesh.normals) {
-        lines.push(`vn ${n[0]} ${n[1]} ${n[2]}`);
+        writer.write(`vn ${n[0]} ${n[1]} ${n[2]}\n`);
       }
     }
 
-    for (let i = 0; i < mesh.indices.length; i += 3) {
-      const formatIndex = (idx) => {
-        const vi = idx + vertexOffset + 1;
-        if (mesh.uvs && mesh.normals) return `${vi}/${idx + uvOffset + 1}/${idx + normalOffset + 1}`;
-        if (mesh.uvs) return `${vi}/${idx + uvOffset + 1}`;
-        if (mesh.normals) return `${vi}//${idx + normalOffset + 1}`;
-        return `${vi}`;
-      };
-      const a = formatIndex(mesh.indices[i]);
-      const b = formatIndex(mesh.indices[i + 1]);
-      const c = formatIndex(mesh.indices[i + 2]);
-      lines.push(`f ${a} ${b} ${c}`);
+    const hasUv = Boolean(mesh.uvs);
+    const hasNorm = Boolean(mesh.normals);
+    const indices = mesh.indices;
+    for (let i = 0; i < indices.length; i += 3) {
+      const ia = indices[i], ib = indices[i + 1], ic = indices[i + 2];
+      if (hasUv && hasNorm) {
+        writer.write(
+          `f ${ia + vertexOffset + 1}/${ia + uvOffset + 1}/${ia + normalOffset + 1} ` +
+          `${ib + vertexOffset + 1}/${ib + uvOffset + 1}/${ib + normalOffset + 1} ` +
+          `${ic + vertexOffset + 1}/${ic + uvOffset + 1}/${ic + normalOffset + 1}\n`
+        );
+      } else if (hasUv) {
+        writer.write(
+          `f ${ia + vertexOffset + 1}/${ia + uvOffset + 1} ` +
+          `${ib + vertexOffset + 1}/${ib + uvOffset + 1} ` +
+          `${ic + vertexOffset + 1}/${ic + uvOffset + 1}\n`
+        );
+      } else if (hasNorm) {
+        writer.write(
+          `f ${ia + vertexOffset + 1}//${ia + normalOffset + 1} ` +
+          `${ib + vertexOffset + 1}//${ib + normalOffset + 1} ` +
+          `${ic + vertexOffset + 1}//${ic + normalOffset + 1}\n`
+        );
+      } else {
+        writer.write(`f ${ia + vertexOffset + 1} ${ib + vertexOffset + 1} ${ic + vertexOffset + 1}\n`);
+      }
     }
 
     vertexOffset += mesh.vertices.length;
-    if (mesh.uvs) uvOffset += mesh.uvs.length;
-    if (mesh.normals) normalOffset += mesh.normals.length;
+    if (hasUv) uvOffset += mesh.uvs.length;
+    if (hasNorm) normalOffset += mesh.normals.length;
   }
 
-  const objContent = `${lines.join("\n")}\n`;
+  const objBytes = writer.toUint8Array();
   if (!useMtl) {
     return {
-      output: new TextEncoder().encode(objContent).buffer,
+      output: objBytes.buffer,
       extension: "obj",
       mimeType: "model/obj",
       hasTextures: false,
@@ -618,7 +644,7 @@ function glbToObjOrZip(buffer) {
   }
 
   const files = [
-    { name: "model.obj", data: objContent },
+    { name: "model.obj", data: objBytes },
     { name: "model.mtl", data: mtlLines.join("\n") },
     ...textures.map((tex) => ({ name: tex.filename, data: tex.bytes })),
   ];
@@ -818,33 +844,74 @@ function buildZipStore(files, alignTo = 0) {
   return out.buffer;
 }
 
+function createChunkedTextWriter(flushChars = 262144) {
+  const encoder = new TextEncoder();
+  const chunks = [];
+  let buf = "";
+  let totalBytes = 0;
+
+  function flush() {
+    if (!buf) return;
+    const bytes = encoder.encode(buf);
+    chunks.push(bytes);
+    totalBytes += bytes.length;
+    buf = "";
+  }
+
+  return {
+    write(str) {
+      buf += str;
+      if (buf.length >= flushChars) flush();
+    },
+    toUint8Array() {
+      flush();
+      const out = new Uint8Array(totalBytes);
+      let pos = 0;
+      for (const chunk of chunks) {
+        out.set(chunk, pos);
+        pos += chunk.length;
+      }
+      return out;
+    },
+    toArrayBuffer() {
+      return this.toUint8Array().buffer;
+    },
+  };
+}
+
+function fmtNum(n) {
+  return Number.isFinite(n) ? Number(n.toFixed(6)) : 0;
+}
+
 function glbTo3mf(buffer) {
   const meshes = extractTriangleMeshes(buffer);
-  const objectLines = [];
+  const writer = createChunkedTextWriter();
   const itemLines = [];
+
+  writer.write(
+    `<?xml version="1.0" encoding="UTF-8"?>\n` +
+    `<model unit="meter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n` +
+    `  <metadata name="Title">Converted from Meshy GLB</metadata>\n` +
+    `  <resources>\n`
+  );
 
   for (let i = 0; i < meshes.length; i++) {
     const mesh = meshes[i];
     const id = i + 1;
-    const verts = mesh.vertices.map((v) => `          <vertex x="${v[0]}" y="${v[1]}" z="${v[2]}" />`).join("\n");
-    const tris = [];
-    for (let t = 0; t < mesh.indices.length; t += 3) {
-      tris.push(`          <triangle v1="${mesh.indices[t]}" v2="${mesh.indices[t + 1]}" v3="${mesh.indices[t + 2]}" />`);
+    writer.write(`    <object id="${id}" name="${xmlEscape(mesh.name)}" type="model">\n      <mesh>\n        <vertices>\n`);
+    for (let v = 0; v < mesh.vertices.length; v++) {
+      const p = mesh.vertices[v];
+      writer.write(`          <vertex x="${p[0]}" y="${p[1]}" z="${p[2]}" />\n`);
     }
-    objectLines.push(
-      `    <object id="${id}" name="${xmlEscape(mesh.name)}" type="model">`,
-      `      <mesh>`,
-      `        <vertices>`,
-      verts,
-      `        </vertices>`,
-      `        <triangles>`,
-      tris.join("\n"),
-      `        </triangles>`,
-      `      </mesh>`,
-      `    </object>`,
-    );
+    writer.write(`        </vertices>\n        <triangles>\n`);
+    for (let t = 0; t < mesh.indices.length; t += 3) {
+      writer.write(`          <triangle v1="${mesh.indices[t]}" v2="${mesh.indices[t + 1]}" v3="${mesh.indices[t + 2]}" />\n`);
+    }
+    writer.write(`        </triangles>\n      </mesh>\n    </object>\n`);
     itemLines.push(`    <item objectid="${id}" />`);
   }
+
+  writer.write(`  </resources>\n  <build>\n${itemLines.join("\n")}\n  </build>\n</model>\n`);
 
   const contentTypes = `<?xml version="1.0" encoding="UTF-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -859,55 +926,38 @@ function glbTo3mf(buffer) {
 </Relationships>
 `;
 
-  const model = `<?xml version="1.0" encoding="UTF-8"?>
-<model unit="meter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
-  <metadata name="Title">Converted from Meshy GLB</metadata>
-  <resources>
-${objectLines.join("\n")}
-  </resources>
-  <build>
-${itemLines.join("\n")}
-  </build>
-</model>
-`;
-
   return buildZipStore([
     { name: "[Content_Types].xml", data: contentTypes },
     { name: "_rels/.rels", data: rels },
-    { name: "3D/3dmodel.model", data: model },
+    { name: "3D/3dmodel.model", data: writer.toUint8Array() },
   ]);
 }
 
 function glbToDxf(buffer) {
   const meshes = extractTriangleMeshes(buffer);
-  const lines = [
-    "0", "SECTION",
-    "2", "HEADER",
-    "9", "$ACADVER",
-    "1", "AC1009",
-    "0", "ENDSEC",
-    "0", "SECTION",
-    "2", "ENTITIES",
-  ];
+  const writer = createChunkedTextWriter();
+  writer.write("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n");
 
   for (const mesh of meshes) {
-    for (let i = 0; i < mesh.indices.length; i += 3) {
-      const a = mesh.vertices[mesh.indices[i]];
-      const b = mesh.vertices[mesh.indices[i + 1]];
-      const c = mesh.vertices[mesh.indices[i + 2]];
-      lines.push(
-        "0", "3DFACE",
-        "8", "0",
-        "10", String(a[0]), "20", String(a[1]), "30", String(a[2]),
-        "11", String(b[0]), "21", String(b[1]), "31", String(b[2]),
-        "12", String(c[0]), "22", String(c[1]), "32", String(c[2]),
-        "13", String(c[0]), "23", String(c[1]), "33", String(c[2]),
+    const verts = mesh.vertices;
+    const indices = mesh.indices;
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = verts[indices[i]];
+      const b = verts[indices[i + 1]];
+      const c = verts[indices[i + 2]];
+      const cx = fmtNum(c[0]), cy = fmtNum(c[1]), cz = fmtNum(c[2]);
+      writer.write(
+        `0\n3DFACE\n8\n0\n` +
+        `10\n${fmtNum(a[0])}\n20\n${fmtNum(a[1])}\n30\n${fmtNum(a[2])}\n` +
+        `11\n${fmtNum(b[0])}\n21\n${fmtNum(b[1])}\n31\n${fmtNum(b[2])}\n` +
+        `12\n${cx}\n22\n${cy}\n32\n${cz}\n` +
+        `13\n${cx}\n23\n${cy}\n33\n${cz}\n`
       );
     }
   }
 
-  lines.push("0", "ENDSEC", "0", "EOF", "");
-  return new TextEncoder().encode(lines.join("\n")).buffer;
+  writer.write("0\nENDSEC\n0\nEOF\n");
+  return writer.toArrayBuffer();
 }
 
 function glbToFbx(buffer) {
@@ -1453,7 +1503,9 @@ async function convert(buffer, format, decoderJs, decoderWasm) {
   const result = mod.processMeshyFile(new Uint8Array(buffer));
   if (!result?.success) throw new Error(result?.error || "Failed to decode .meshy.");
   const glb = result.data instanceof Uint8Array
-    ? result.data.buffer.slice(result.data.byteOffset, result.data.byteOffset + result.data.byteLength)
+    ? (result.data.byteOffset === 0 && result.data.byteLength === result.data.buffer.byteLength
+        ? result.data.buffer
+        : result.data.buffer.slice(result.data.byteOffset, result.data.byteOffset + result.data.byteLength))
     : result.data;
 
   if (format === "glb") {
