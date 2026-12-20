@@ -43,6 +43,13 @@ header {
   gap: 8px;
 }
 
+.logo {
+  width: 24px;
+  height: 24px;
+  display: block;
+  flex-shrink: 0;
+}
+
 .dot {
   width: 8px;
   height: 8px;
