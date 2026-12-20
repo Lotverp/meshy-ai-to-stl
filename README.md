@@ -141,7 +141,6 @@ chrome.downloads.download() → Saves file locally
 
 - **100% local conversion:** Model data is processed entirely on your machine inside Chrome's sandbox. Nothing is uploaded to any third-party server.
 - **No proprietary files committed:** `mesh_loader.js` and `mesh_loader.wasm` are intentionally excluded from git and are fetched directly from `meshy.ai` on first use and cached locally in IndexedDB.
-- **Optional offline setup:** `setup-vendor.sh` (macOS/Linux) and `setup-vendor.ps1` (Windows) are still included as optional helpers if you prefer to pre-bundle the decoder files inside `chrome-extension/vendor/`.
 - **CLI tool:** `glb-to-stl.js` is included at the repository root for converting standalone `.glb` files to binary `.stl` via Node.js (`node glb-to-stl.js input.glb output.stl`).
 
 ## Project Structure
@@ -150,14 +149,11 @@ chrome.downloads.download() → Saves file locally
 .
 ├── chrome-extension/
 │   ├── assets/             # Extension icons (16/32/48/128) & guide screenshot
-│   ├── vendor/             # Optional local decoder files (gitignored)
 │   ├── background.js       # MV3 service worker (request tracking & downloads)
 │   ├── content.js          # In-page Download Settings hook & toast notifications
 │   ├── offscreen.html/js   # Offscreen bridge & IndexedDB decoder cache
 │   ├── sandbox.html/js     # WebAssembly decoder & 7-format mesh exporters
 │   ├── popup.html/css/js   # Visual quick-start guide & live status badge
 │   └── manifest.json       # Manifest V3 configuration
-├── glb-to-stl.js           # Optional Node.js CLI converter (GLB → STL)
-├── setup-vendor.sh         # Optional macOS/Linux decoder pre-fetch script
-└── setup-vendor.ps1        # Optional Windows decoder pre-fetch script
+└── glb-to-stl.js           # Optional Node.js CLI converter (GLB → STL)
 ```
