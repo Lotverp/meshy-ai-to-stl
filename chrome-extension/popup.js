@@ -14,15 +14,15 @@ async function updateStatus() {
     if (count > 0) {
       dot.classList.add("ready");
       badge.classList.add("ready");
-      badge.textContent = count === 1 ? "1 modello pronto" : `${count} modelli pronti`;
+      badge.textContent = count === 1 ? "1 model ready" : `${count} models ready`;
     } else if (/meshy\.ai/i.test(tab.url || "")) {
       dot.classList.add("ready");
-      badge.textContent = "Su meshy.ai";
+      badge.textContent = "On meshy.ai";
     } else {
-      badge.textContent = "Apri meshy.ai";
+      badge.textContent = "Open meshy.ai";
     }
   } catch {
-    badge.textContent = "Pronta";
+    badge.textContent = "Ready";
   }
 }
 
