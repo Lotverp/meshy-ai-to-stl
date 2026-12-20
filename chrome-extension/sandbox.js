@@ -22,25 +22,41 @@ function signature(hostname, timestamp) {
   return hash.toString(16).padStart(16, "0");
 }
 
-async function getMeshyModule() {
+async function getMeshyModule(decoderJs, decoderWasm) {
   if (!modulePromise) {
-    modulePromise = import("./vendor/mesh_loader.js").catch((error) => {
-      throw new Error(`Decoder files are missing or could not be loaded. Run setup-vendor.ps1, then reload the extension. Details: ${error.message}`);
-    }).then(({ default: Module }) => Module({
-      locateFile: (path) => new URL(`./vendor/${path}`, location.href).href,
-      printErr: () => {},
-    })).catch((error) => {
-      if (String(error.message || error).includes("mesh_loader.wasm")) {
-        throw new Error(`Decoder files are missing or could not be loaded. Run setup-vendor.ps1, then reload the extension. Details: ${error.message}`);
+    modulePromise = (async () => {
+      let Module;
+      let options;
+
+      if (decoderJs && decoderWasm) {
+        const jsText = new TextDecoder().decode(new Uint8Array(decoderJs));
+        const patched = jsText
+          .replace(/import\.meta\.url/g, "location.href")
+          .replace(/export\s+default\s+Module\s*;?/, "return Module;");
+        const factory = new Function("location", patched);
+        Module = factory(location);
+        options = {
+          wasmBinary: new Uint8Array(decoderWasm),
+          printErr: () => {},
+        };
+      } else {
+        ({ default: Module } = await import("./vendor/mesh_loader.js"));
+        options = {
+          locateFile: (path) => new URL(`./vendor/${path}`, location.href).href,
+          printErr: () => {},
+        };
       }
-      throw error;
-    }).then((mod) => {
+
+      const mod = await Module(options);
       const hostname = "www.meshy.ai";
       const timestamp = Date.now();
       if (!mod.authorize(hostname, timestamp, signature(hostname, timestamp))) {
         throw new Error("Could not authorize the Meshy decoder.");
       }
       return mod;
+    })().catch((error) => {
+      modulePromise = null;
+      throw error;
     });
   }
   return modulePromise;
@@ -752,8 +768,8 @@ function glbToUsdz(buffer) {
   return buildZipStore([{ name: "model.usda", data: lines.join("\n") }], 64);
 }
 
-async function convert(buffer, format) {
-  const mod = await getMeshyModule();
+async function convert(buffer, format, decoderJs, decoderWasm) {
+  const mod = await getMeshyModule(decoderJs, decoderWasm);
   const result = mod.processMeshyFile(new Uint8Array(buffer));
   if (!result?.success) throw new Error(result?.error || "Failed to decode .meshy.");
   const glb = result.data instanceof Uint8Array ? result.data.buffer.slice(result.data.byteOffset, result.data.byteOffset + result.data.byteLength) : result.data;
@@ -770,7 +786,12 @@ async function convert(buffer, format) {
 window.addEventListener("message", async (event) => {
   if (event.data?.type !== "convert") return;
   try {
-    const output = await convert(event.data.buffer, event.data.format);
+    const output = await convert(
+      event.data.buffer,
+      event.data.format,
+      event.data.decoderJs,
+      event.data.decoderWasm
+    );
     event.source.postMessage({ id: event.data.id, ok: true, output }, event.origin, [output]);
   } catch (error) {
     event.source.postMessage({ id: event.data.id, ok: false, error: error.message }, event.origin);

@@ -1,58 +1,34 @@
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/Z6Z329PHJO)
-Support me if you want and I saved you some money :D
 # Meshy To STL
 
-Meshy To STL is a Chrome extension that finds `.meshy` files loaded by the current browser tab and converts them to STL, 3MF, OBJ, GLB, FBX, USDZ, or DXF files.
+Meshy To STL is a Chrome extension that converts `.meshy` models directly from `meshy.ai` into STL, 3MF, OBJ, GLB, FBX, USDZ, or DXF files locally in your browser.
 
 ## Features
 
-- Detects `.meshy` files from the current page network activity.
-- Also checks browser resource entries from `performance.getEntriesByType("resource")`.
-- Converts Meshy encrypted model files locally in the browser.
-- Exports binary STL and 3MF for 3D printing, OBJ and FBX (ASCII 7.4) for 3D editors/game engines, USDZ for Apple AR, DXF for CAD, or the decoded GLB model.
+- Works directly from the **Download Settings** panel on `meshy.ai` — pick a format and click the green **Download** button.
+- Exports binary **STL** and **3MF** for 3D printing, **OBJ** and **FBX** (ASCII 7.4) for 3D editors/game engines, **USDZ** for Apple AR, **DXF** for CAD, or the decoded **GLB** model.
+- Automatically downloads and caches the Meshy decoder (`mesh_loader.js` / `mesh_loader.wasm`) in IndexedDB on first use — no setup scripts required.
 - Does not commit Meshy's loader files to this repository.
 
 ## Installation
-
-Before loading the extension, download the local decoder files:
-
-### Windows
-
-```powershell
-cd C:\path\to\meshy-to-stl
-powershell -ExecutionPolicy Bypass -File .\setup-vendor.ps1
-```
-
-### macOS or Linux
-
-Open Terminal in the extracted project folder and run:
-
-```bash
-sh ./setup-vendor.sh
-```
-
-Then load the extension in Chrome:
 
 1. Open `chrome://extensions`.
 2. Enable `Developer mode`.
 3. Click `Load unpacked`.
 4. Select the project's `chrome-extension` folder.
 
+That's it — no manual script needs to be run.
+
 ## Usage
 
-1. Open the page where the Meshy model is hosted.
-2. Reload the page so the extension can capture network requests.
-3. Click the Meshy To STL extension icon.
-4. Select the detected `.meshy` file.
-5. Choose STL, OBJ, or GLB.
-6. Click the download button.
+1. Open a 3D model on `meshy.ai`.
+2. Open **Download Settings**.
+3. Choose your desired format from the **Format** dropdown (`STL`, `3MF`, `OBJ`, `GLB`, `FBX`, `USDZ`, or `DXF`).
+4. Click the green **Download** button.
+5. The model is decoded and converted locally in your browser and downloaded automatically.
 
 ## Notes
 
-- Conversion runs locally in your browser.
-- `chrome-extension/vendor/mesh_loader.js` and `chrome-extension/vendor/mesh_loader.wasm` are intentionally not versioned.
-- On Windows, run `setup-vendor.ps1` after cloning or extracting the project.
-- On macOS or Linux, run `sh ./setup-vendor.sh` after cloning or extracting the project.
-- If the extension says decoder files are missing, run the setup script for your operating system and reload the extension in `chrome://extensions`.
-- The extension requires Google Chrome or a compatible Chromium browser; Safari is not supported.
-- Sites with login, temporary URLs, or strict download permissions may require you to be logged in with the same Chrome session.
+- Conversion runs locally in your browser inside a sandboxed WebAssembly context.
+- `.blend` requires Blender itself and cannot be generated reliably in the browser; use **GLB**, **FBX**, or **OBJ** to open models in Blender.
+- `setup-vendor.sh` and `setup-vendor.ps1` remain optional if you want to pre-bundle decoder files locally for offline use.
+- Requires Google Chrome or a compatible Chromium browser.
