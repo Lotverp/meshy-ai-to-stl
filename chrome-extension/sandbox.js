@@ -248,46 +248,388 @@ function glbToBinaryStl(buffer) {
   return out;
 }
 
-function glbToObj(buffer) {
+function readImageBytes(gltf, bin, imageIndex) {
+  const image = gltf.images?.[imageIndex];
+  if (!image) return null;
+
+  if (image.bufferView !== undefined) {
+    const bv = gltf.bufferViews?.[image.bufferView];
+    if (!bv) return null;
+    const start = bv.byteOffset || 0;
+    const length = bv.byteLength || 0;
+    const bytes = bin.slice(start, start + length);
+    const mime = image.mimeType || "image/png";
+    return { bytes, mime, ext: imageExtFromMime(mime) };
+  }
+
+  if (typeof image.uri === "string" && image.uri.startsWith("data:")) {
+    const match = image.uri.match(/^data:([^;,]+)?(?:;base64)?,(.*)$/);
+    if (!match) return null;
+    const mime = match[1] || "image/png";
+    const isBase64 = image.uri.includes(";base64,");
+    const bytes = isBase64
+      ? Uint8Array.from(atob(match[2]), (c) => c.charCodeAt(0))
+      : new TextEncoder().encode(decodeURIComponent(match[2]));
+    return { bytes, mime, ext: imageExtFromMime(mime) };
+  }
+
+  return null;
+}
+
+function imageExtFromMime(mime) {
+  const lower = String(mime || "").toLowerCase();
+  if (lower.includes("jpeg") || lower.includes("jpg")) return "jpg";
+  if (lower.includes("webp")) return "webp";
+  return "png";
+}
+
+function extractMaterialsAndTextures(gltf, bin) {
+  const texturesByImageIndex = new Map();
+  const textures = [];
+
+  function resolveTexture(textureInfo) {
+    if (!textureInfo || textureInfo.index === undefined) return null;
+    const tex = gltf.textures?.[textureInfo.index];
+    if (!tex || tex.source === undefined) return null;
+    if (texturesByImageIndex.has(tex.source)) return texturesByImageIndex.get(tex.source);
+    const image = readImageBytes(gltf, bin, tex.source);
+    if (!image) return null;
+    const idx = textures.length;
+    const filename = `texture_${idx}.${image.ext}`;
+    const entry = {
+      index: idx,
+      imageIndex: tex.source,
+      filename,
+      mime: image.mime,
+      bytes: image.bytes,
+    };
+    textures.push(entry);
+    texturesByImageIndex.set(tex.source, entry);
+    return entry;
+  }
+
+  const materials = (gltf.materials || []).map((mat, i) => {
+    const pbr = mat.pbrMetallicRoughness || {};
+    return {
+      index: i,
+      name: sanitizeName(mat.name, `material_${i + 1}`),
+      baseColorFactor: Array.isArray(pbr.baseColorFactor) ? pbr.baseColorFactor : [1, 1, 1, 1],
+      metallicFactor: typeof pbr.metallicFactor === "number" ? pbr.metallicFactor : 1,
+      roughnessFactor: typeof pbr.roughnessFactor === "number" ? pbr.roughnessFactor : 1,
+      emissiveFactor: Array.isArray(mat.emissiveFactor) ? mat.emissiveFactor : [0, 0, 0],
+      baseColorTexture: resolveTexture(pbr.baseColorTexture),
+      metallicRoughnessTexture: resolveTexture(pbr.metallicRoughnessTexture),
+      normalTexture: resolveTexture(mat.normalTexture),
+      emissiveTexture: resolveTexture(mat.emissiveTexture),
+    };
+  });
+
+  return { materials, textures };
+}
+
+function invertMat4(m) {
+  // m is row-major 16-element array; return row-major inverse or identity if singular.
+  const out = new Array(16);
+  out[0] = m[5]*m[10]*m[15] - m[5]*m[11]*m[14] - m[9]*m[6]*m[15] + m[9]*m[7]*m[14] + m[13]*m[6]*m[11] - m[13]*m[7]*m[10];
+  out[4] = -m[4]*m[10]*m[15] + m[4]*m[11]*m[14] + m[8]*m[6]*m[15] - m[8]*m[7]*m[14] - m[12]*m[6]*m[11] + m[12]*m[7]*m[10];
+  out[8] = m[4]*m[9]*m[15] - m[4]*m[11]*m[13] - m[8]*m[5]*m[15] + m[8]*m[7]*m[13] + m[12]*m[5]*m[11] - m[12]*m[7]*m[9];
+  out[12] = -m[4]*m[9]*m[14] + m[4]*m[10]*m[13] + m[8]*m[5]*m[14] - m[8]*m[6]*m[13] - m[12]*m[5]*m[10] + m[12]*m[6]*m[9];
+  out[1] = -m[1]*m[10]*m[15] + m[1]*m[11]*m[14] + m[9]*m[2]*m[15] - m[9]*m[3]*m[14] - m[13]*m[2]*m[11] + m[13]*m[3]*m[10];
+  out[5] = m[0]*m[10]*m[15] - m[0]*m[11]*m[14] - m[8]*m[2]*m[15] + m[8]*m[3]*m[14] + m[12]*m[2]*m[11] - m[12]*m[3]*m[10];
+  out[9] = -m[0]*m[9]*m[15] + m[0]*m[11]*m[13] + m[8]*m[1]*m[15] - m[8]*m[3]*m[13] - m[12]*m[1]*m[11] + m[12]*m[3]*m[9];
+  out[13] = m[0]*m[9]*m[14] - m[0]*m[10]*m[13] - m[8]*m[1]*m[14] + m[8]*m[2]*m[13] + m[12]*m[1]*m[10] - m[12]*m[2]*m[9];
+  out[2] = m[1]*m[6]*m[15] - m[1]*m[7]*m[14] - m[5]*m[2]*m[15] + m[5]*m[3]*m[14] + m[13]*m[2]*m[7] - m[13]*m[3]*m[6];
+  out[6] = -m[0]*m[6]*m[15] + m[0]*m[7]*m[14] + m[4]*m[2]*m[15] - m[4]*m[3]*m[14] - m[12]*m[2]*m[7] + m[12]*m[3]*m[6];
+  out[10] = m[0]*m[5]*m[15] - m[0]*m[7]*m[13] - m[4]*m[1]*m[15] + m[4]*m[3]*m[13] + m[12]*m[1]*m[7] - m[12]*m[3]*m[5];
+  out[14] = -m[0]*m[5]*m[14] + m[0]*m[6]*m[13] + m[4]*m[1]*m[14] - m[4]*m[2]*m[13] - m[12]*m[1]*m[6] + m[12]*m[2]*m[5];
+  out[3] = -m[1]*m[6]*m[11] + m[1]*m[7]*m[10] + m[5]*m[2]*m[11] - m[5]*m[3]*m[10] - m[9]*m[2]*m[7] + m[9]*m[3]*m[6];
+  out[7] = m[0]*m[6]*m[11] - m[0]*m[7]*m[10] - m[4]*m[2]*m[11] + m[4]*m[3]*m[10] + m[8]*m[2]*m[7] - m[8]*m[3]*m[6];
+  out[11] = -m[0]*m[5]*m[11] + m[0]*m[7]*m[9] + m[4]*m[1]*m[11] - m[4]*m[3]*m[9] - m[8]*m[1]*m[7] + m[8]*m[3]*m[5];
+  out[15] = m[0]*m[5]*m[10] - m[0]*m[6]*m[9] - m[4]*m[1]*m[10] + m[4]*m[2]*m[9] + m[8]*m[1]*m[6] - m[8]*m[2]*m[5];
+  let det = m[0]*out[0] + m[1]*out[4] + m[2]*out[8] + m[3]*out[12];
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-12) {
+    return [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+  }
+  det = 1 / det;
+  for (let i = 0; i < 16; i++) out[i] *= det;
+  return out;
+}
+
+function rowMajorToColMajor(m) {
+  return [
+    m[0], m[4], m[8], m[12],
+    m[1], m[5], m[9], m[13],
+    m[2], m[6], m[10], m[14],
+    m[3], m[7], m[11], m[15],
+  ];
+}
+
+function colMajorToRowMajor(m) {
+  return [
+    m[0], m[4], m[8], m[12],
+    m[1], m[5], m[9], m[13],
+    m[2], m[6], m[10], m[14],
+    m[3], m[7], m[11], m[15],
+  ];
+}
+
+function collectNodeParents(gltf) {
+  const parents = new Map();
+  (gltf.nodes || []).forEach((node, idx) => {
+    for (const child of node.children || []) parents.set(child, idx);
+  });
+  return parents;
+}
+
+function collectNodeWorldMatrices(gltf) {
+  const world = new Map();
+  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const scene = gltf.scenes?.[gltf.scene || 0];
+  function visit(index, parent) {
+    const node = gltf.nodes?.[index];
+    if (!node) return;
+    const mat = multiply(parent, matrixFromNode(node));
+    world.set(index, mat);
+    for (const child of node.children || []) visit(child, mat);
+  }
+  for (const index of scene?.nodes || []) visit(index, identity);
+  return world;
+}
+
+function extractSkins(gltf, bin) {
+  const nodeParents = collectNodeParents(gltf);
+  const nodeWorlds = collectNodeWorldMatrices(gltf);
+  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
+  return (gltf.skins || []).map((skin, skinIdx) => {
+    const joints = skin.joints || [];
+    const jointSet = new Set(joints);
+    const ibmReader = skin.inverseBindMatrices !== undefined
+      ? accessorReader(gltf, bin, skin.inverseBindMatrices)
+      : null;
+
+    const jointInfos = joints.map((nodeIndex, jIdx) => {
+      const node = gltf.nodes?.[nodeIndex] || {};
+      const parentNodeIndex = nodeParents.get(nodeIndex);
+      const localParentJoint = parentNodeIndex !== undefined && jointSet.has(parentNodeIndex)
+        ? parentNodeIndex
+        : null;
+      const worldMat = nodeWorlds.get(nodeIndex) || identity;
+      const ibmCol = ibmReader ? ibmReader.get(jIdx) : rowMajorToColMajor(invertMat4(worldMat));
+      const ibmRow = colMajorToRowMajor(ibmCol);
+      return {
+        nodeIndex,
+        parentJointNodeIndex: localParentJoint,
+        name: sanitizeName(node.name, `joint_${skinIdx}_${jIdx}`),
+        translation: node.translation || [0, 0, 0],
+        worldMatrixCol: rowMajorToColMajor(worldMat),
+        inverseBindRow: ibmRow,
+        inverseBindCol: ibmCol,
+      };
+    });
+
+    return {
+      index: skinIdx,
+      name: sanitizeName(skin.name, `skin_${skinIdx + 1}`),
+      joints: jointInfos,
+    };
+  });
+}
+
+function inspectGlbFeatures(buffer) {
+  const { json } = readGlb(buffer);
+  const hasTextures = Boolean(
+    (json.images && json.images.length > 0) ||
+    (json.textures && json.textures.length > 0)
+  );
+  const hasRig = Boolean(
+    (json.skins && json.skins.length > 0) ||
+    (json.animations && json.animations.length > 0)
+  );
+  return { hasTextures, hasRig };
+}
+
+function extractSceneData(buffer) {
   const { json, bin } = readGlb(buffer);
+  const { materials, textures } = extractMaterialsAndTextures(json, bin);
+  const skins = extractSkins(json, bin);
   const meshNodes = collectMeshNodes(json);
-  const lines = ["# Converted from Meshy GLB"];
-  let vertexOffset = 0;
-  let objectIndex = 0;
+  const meshes = [];
 
   for (const { node, world } of meshNodes) {
     const mesh = json.meshes[node.mesh];
+    const skinIndex = node.skin !== undefined ? node.skin : null;
     for (let primitiveIndex = 0; primitiveIndex < (mesh.primitives || []).length; primitiveIndex++) {
       const primitive = mesh.primitives[primitiveIndex];
       if (primitive.mode !== undefined && primitive.mode !== 4) continue;
       if (primitive.attributes?.POSITION === undefined) throw new Error("GLB is missing POSITION.");
 
-      const positions = accessorReader(json, bin, primitive.attributes.POSITION);
-      const indices = primitive.indices === undefined ? null : accessorReader(json, bin, primitive.indices);
-      const objectName = String(mesh.name || node.name || `mesh_${objectIndex + 1}`)
-        .replace(/[^a-z0-9_.-]+/gi, "_");
-      lines.push(`o ${objectName}_${primitiveIndex + 1}`);
+      const positionsReader = accessorReader(json, bin, primitive.attributes.POSITION);
+      const normalsReader = primitive.attributes?.NORMAL !== undefined
+        ? accessorReader(json, bin, primitive.attributes.NORMAL)
+        : null;
+      const uvsReader = primitive.attributes?.TEXCOORD_0 !== undefined
+        ? accessorReader(json, bin, primitive.attributes.TEXCOORD_0)
+        : null;
+      const jointsReader = primitive.attributes?.JOINTS_0 !== undefined
+        ? accessorReader(json, bin, primitive.attributes.JOINTS_0)
+        : null;
+      const weightsReader = primitive.attributes?.WEIGHTS_0 !== undefined
+        ? accessorReader(json, bin, primitive.attributes.WEIGHTS_0)
+        : null;
+      const indicesReader = primitive.indices === undefined
+        ? null
+        : accessorReader(json, bin, primitive.indices);
 
-      for (let i = 0; i < positions.count; i++) {
-        const point = transform(world, positions.get(i));
-        lines.push(`v ${point[0]} ${point[1]} ${point[2]}`);
+      const vertices = [];
+      const normals = [];
+      const uvs = [];
+      const joints = [];
+      const weights = [];
+      for (let i = 0; i < positionsReader.count; i++) {
+        vertices.push(transform(world, positionsReader.get(i)));
+        if (normalsReader) {
+          const n = normalsReader.get(i);
+          const tx = world[0] * n[0] + world[1] * n[1] + world[2] * n[2];
+          const ty = world[4] * n[0] + world[5] * n[1] + world[6] * n[2];
+          const tz = world[8] * n[0] + world[9] * n[1] + world[10] * n[2];
+          const len = Math.hypot(tx, ty, tz) || 1;
+          normals.push([tx / len, ty / len, tz / len]);
+        }
+        if (uvsReader) uvs.push(uvsReader.get(i));
+        if (jointsReader && weightsReader) {
+          joints.push(jointsReader.get(i));
+          weights.push(weightsReader.get(i));
+        }
       }
 
-      const count = indices ? indices.count : positions.count;
+      const indices = [];
+      const count = indicesReader ? indicesReader.count : positionsReader.count;
       for (let i = 0; i + 2 < count; i += 3) {
-        const a = (indices ? indices.get(i)[0] : i) + vertexOffset + 1;
-        const b = (indices ? indices.get(i + 1)[0] : i + 1) + vertexOffset + 1;
-        const c = (indices ? indices.get(i + 2)[0] : i + 2) + vertexOffset + 1;
-        lines.push(`f ${a} ${b} ${c}`);
+        const a = indicesReader ? indicesReader.get(i)[0] : i;
+        const b = indicesReader ? indicesReader.get(i + 1)[0] : i + 1;
+        const c = indicesReader ? indicesReader.get(i + 2)[0] : i + 2;
+        indices.push(a, b, c);
       }
 
-      vertexOffset += positions.count;
-      objectIndex++;
+      if (!indices.length) continue;
+      const baseName = sanitizeName(mesh.name || node.name, `mesh_${meshes.length + 1}`);
+      meshes.push({
+        name: `${baseName}_${primitiveIndex + 1}`,
+        vertices,
+        normals: normals.length === vertices.length ? normals : null,
+        uvs: uvs.length === vertices.length ? uvs : null,
+        joints: joints.length === vertices.length ? joints : null,
+        weights: weights.length === vertices.length ? weights : null,
+        skinIndex,
+        materialIndex: primitive.material !== undefined ? primitive.material : null,
+        indices,
+      });
     }
   }
 
-  if (!objectIndex) throw new Error("GLB does not contain triangle meshes.");
-  return new TextEncoder().encode(`${lines.join("\n")}\n`).buffer;
+  if (!meshes.length) throw new Error("GLB does not contain triangle meshes.");
+  return {
+    meshes,
+    materials,
+    textures,
+    skins,
+    hasTextures: textures.length > 0,
+    hasRig: Boolean(skins.length > 0 || (json.animations && json.animations.length > 0)),
+  };
+}
+
+function glbToObjOrZip(buffer) {
+  const { meshes, materials, textures } = extractSceneData(buffer);
+  const useMtl = materials.length > 0 && textures.length > 0;
+  const lines = ["# Converted from Meshy GLB"];
+  if (useMtl) lines.push("mtllib model.mtl");
+
+  let vertexOffset = 0;
+  let normalOffset = 0;
+  let uvOffset = 0;
+
+  for (const mesh of meshes) {
+    lines.push(`o ${mesh.name}`);
+    const mat = mesh.materialIndex !== null ? materials[mesh.materialIndex] : null;
+    if (useMtl && mat) lines.push(`usemtl ${mat.name}`);
+
+    for (const v of mesh.vertices) {
+      lines.push(`v ${v[0]} ${v[1]} ${v[2]}`);
+    }
+    if (mesh.uvs) {
+      for (const uv of mesh.uvs) {
+        lines.push(`vt ${uv[0]} ${1 - uv[1]}`);
+      }
+    }
+    if (mesh.normals) {
+      for (const n of mesh.normals) {
+        lines.push(`vn ${n[0]} ${n[1]} ${n[2]}`);
+      }
+    }
+
+    for (let i = 0; i < mesh.indices.length; i += 3) {
+      const formatIndex = (idx) => {
+        const vi = idx + vertexOffset + 1;
+        if (mesh.uvs && mesh.normals) return `${vi}/${idx + uvOffset + 1}/${idx + normalOffset + 1}`;
+        if (mesh.uvs) return `${vi}/${idx + uvOffset + 1}`;
+        if (mesh.normals) return `${vi}//${idx + normalOffset + 1}`;
+        return `${vi}`;
+      };
+      const a = formatIndex(mesh.indices[i]);
+      const b = formatIndex(mesh.indices[i + 1]);
+      const c = formatIndex(mesh.indices[i + 2]);
+      lines.push(`f ${a} ${b} ${c}`);
+    }
+
+    vertexOffset += mesh.vertices.length;
+    if (mesh.uvs) uvOffset += mesh.uvs.length;
+    if (mesh.normals) normalOffset += mesh.normals.length;
+  }
+
+  const objContent = `${lines.join("\n")}\n`;
+  if (!useMtl) {
+    return {
+      output: new TextEncoder().encode(objContent).buffer,
+      extension: "obj",
+      mimeType: "model/obj",
+      hasTextures: false,
+      hasRig: false,
+    };
+  }
+
+  const mtlLines = ["# Converted from Meshy GLB"];
+  for (const mat of materials) {
+    const [r, g, b, a] = mat.baseColorFactor;
+    mtlLines.push(
+      `newmtl ${mat.name}`,
+      `Kd ${r} ${g} ${b}`,
+      `d ${a}`,
+      `Pm ${mat.metallicFactor}`,
+      `Pr ${mat.roughnessFactor}`,
+    );
+    if (mat.emissiveFactor.some((v) => v > 0)) {
+      mtlLines.push(`Ke ${mat.emissiveFactor[0]} ${mat.emissiveFactor[1]} ${mat.emissiveFactor[2]}`);
+    }
+    if (mat.baseColorTexture) mtlLines.push(`map_Kd ${mat.baseColorTexture.filename}`);
+    if (mat.normalTexture) mtlLines.push(`map_Bump ${mat.normalTexture.filename}`);
+    if (mat.emissiveTexture) mtlLines.push(`map_Ke ${mat.emissiveTexture.filename}`);
+    mtlLines.push("");
+  }
+
+  const files = [
+    { name: "model.obj", data: objContent },
+    { name: "model.mtl", data: mtlLines.join("\n") },
+    ...textures.map((tex) => ({ name: tex.filename, data: tex.bytes })),
+  ];
+
+  return {
+    output: buildZipStore(files),
+    extension: "zip",
+    mimeType: "application/zip",
+    hasTextures: true,
+    hasRig: false,
+  };
 }
 
 function xmlEscape(text) {
@@ -569,15 +911,159 @@ function glbToDxf(buffer) {
 }
 
 function glbToFbx(buffer) {
-  const meshes = extractTriangleMeshes(buffer);
+  const { meshes, materials, textures, skins, hasTextures, hasRig } = extractSceneData(buffer);
   const geometryBlocks = [];
   const modelBlocks = [];
+  const materialBlocks = [];
+  const textureBlocks = [];
+  const videoBlocks = [];
+  const nodeAttrBlocks = [];
+  const deformerBlocks = [];
   const connections = [];
 
+  let nextId = 1000000;
+  const allocId = () => ++nextId;
+
+  const modelIdByMeshIndex = [];
+  const geomIdByMeshIndex = [];
+  const materialIdByIndex = new Map();
+  const videoIdByTexIndex = new Map();
+  const textureIdByTexIndex = new Map();
+  const jointModelIdBySkinAndNode = new Map();
+
+  let modelCount = 0;
+  let geomCount = 0;
+  let materialCount = 0;
+  let textureCount = 0;
+  let videoCount = 0;
+  let nodeAttrCount = 0;
+  let deformerCount = 0;
+
+  // Materials, Videos & Textures
+  if (materials.length > 0) {
+    for (const tex of textures) {
+      const vidId = allocId();
+      const texId = allocId();
+      videoIdByTexIndex.set(tex.index, vidId);
+      textureIdByTexIndex.set(tex.index, texId);
+      videoCount++;
+      textureCount++;
+
+      videoBlocks.push(
+        `\tVideo: ${vidId}, "Video::${tex.filename}", "Clip" {`,
+        `\t\tType: "Clip"`,
+        `\t\tFileName: "${tex.filename}"`,
+        `\t\tRelativeFilename: "${tex.filename}"`,
+        `\t}`,
+      );
+
+      textureBlocks.push(
+        `\tTexture: ${texId}, "Texture::${tex.filename}", "" {`,
+        `\t\tType: "TextureVideoClip"`,
+        `\t\tVersion: 202`,
+        `\t\tTextureName: "Texture::${tex.filename}"`,
+        `\t\tFileName: "${tex.filename}"`,
+        `\t\tRelativeFilename: "${tex.filename}"`,
+        `\t\tModelUVTranslation: 0,0`,
+        `\t\tModelUVScaling: 1,1`,
+        `\t}`,
+      );
+
+      connections.push(
+        `\t;Video::${tex.filename}, Texture::${tex.filename}`,
+        `\tC: "OO",${vidId},${texId}`,
+      );
+    }
+
+    for (const mat of materials) {
+      const matId = allocId();
+      materialIdByIndex.set(mat.index, matId);
+      materialCount++;
+      const [r, g, b] = mat.baseColorFactor;
+      const [er, eg, eb] = mat.emissiveFactor;
+
+      materialBlocks.push(
+        `\tMaterial: ${matId}, "Material::${mat.name}", "" {`,
+        `\t\tVersion: 102`,
+        `\t\tShadingModel: "phong"`,
+        `\t\tMultiLayer: 0`,
+        `\t\tProperties70:  {`,
+        `\t\t\tP: "DiffuseColor", "Color", "", "A",${r},${g},${b}`,
+        `\t\t\tP: "EmissiveColor", "Color", "", "A",${er},${eg},${eb}`,
+        `\t\t\tP: "Shininess", "Number", "", "A",${Math.max(1, (1 - mat.roughnessFactor) * 100)}`,
+        `\t\t}`,
+        `\t}`,
+      );
+
+      if (mat.baseColorTexture) {
+        const texId = textureIdByTexIndex.get(mat.baseColorTexture.index);
+        if (texId) {
+          connections.push(`\tC: "OP",${texId},${matId},"DiffuseColor"`);
+        }
+      }
+      if (mat.normalTexture) {
+        const texId = textureIdByTexIndex.get(mat.normalTexture.index);
+        if (texId) {
+          connections.push(`\tC: "OP",${texId},${matId},"NormalMap"`);
+        }
+      }
+      if (mat.emissiveTexture) {
+        const texId = textureIdByTexIndex.get(mat.emissiveTexture.index);
+        if (texId) {
+          connections.push(`\tC: "OP",${texId},${matId},"EmissiveColor"`);
+        }
+      }
+    }
+  }
+
+  // Skeleton joints (LimbNode)
+  for (const skin of skins) {
+    for (const joint of skin.joints) {
+      const attrId = allocId();
+      const jModelId = allocId();
+      nodeAttrCount++;
+      modelCount++;
+      jointModelIdBySkinAndNode.set(`${skin.index}:${joint.nodeIndex}`, jModelId);
+
+      nodeAttrBlocks.push(
+        `\tNodeAttribute: ${attrId}, "NodeAttribute::${joint.name}", "LimbNode" {`,
+        `\t\tTypeFlags: "Skeleton"`,
+        `\t}`,
+      );
+
+      const [tx, ty, tz] = joint.translation || [0, 0, 0];
+      modelBlocks.push(
+        `\tModel: ${jModelId}, "Model::${joint.name}", "LimbNode" {`,
+        `\t\tVersion: 232`,
+        `\t\tProperties70:  {`,
+        `\t\t\tP: "Lcl Translation", "Lcl Translation", "", "A",${tx},${ty},${tz}`,
+        `\t\t}`,
+        `\t\tShading: Y`,
+        `\t\tCulling: "CullingOff"`,
+        `\t}`,
+      );
+
+      connections.push(`\tC: "OO",${attrId},${jModelId}`);
+    }
+
+    for (const joint of skin.joints) {
+      const jModelId = jointModelIdBySkinAndNode.get(`${skin.index}:${joint.nodeIndex}`);
+      const parentModelId = joint.parentJointNodeIndex !== null
+        ? jointModelIdBySkinAndNode.get(`${skin.index}:${joint.parentJointNodeIndex}`)
+        : 0;
+      connections.push(`\tC: "OO",${jModelId},${parentModelId || 0}`);
+    }
+  }
+
+  // Meshes
   for (let i = 0; i < meshes.length; i++) {
     const mesh = meshes[i];
-    const geomId = 1000000 + i * 2 + 1;
-    const modelId = 1000000 + i * 2 + 2;
+    const geomId = allocId();
+    const modelId = allocId();
+    geomIdByMeshIndex.push(geomId);
+    modelIdByMeshIndex.push(modelId);
+    geomCount++;
+    modelCount++;
 
     const flatVerts = [];
     for (const v of mesh.vertices) flatVerts.push(v[0], v[1], v[2]);
@@ -634,6 +1120,26 @@ function glbToFbx(buffer) {
       );
     }
 
+    if (mesh.materialIndex !== null && materialIdByIndex.has(mesh.materialIndex)) {
+      layerSections.push(
+        `\t\tLayerElementMaterial: 0 {`,
+        `\t\t\tVersion: 101`,
+        `\t\t\tName: ""`,
+        `\t\t\tMappingInformationType: "AllSame"`,
+        `\t\t\tReferenceInformationType: "IndexToDirect"`,
+        `\t\t\tMaterials: *1 {`,
+        `\t\t\t\ta: 0`,
+        `\t\t\t}`,
+        `\t\t}`,
+      );
+      layerElements.push(
+        `\t\t\tLayerElement:  {`,
+        `\t\t\t\tType: "LayerElementMaterial"`,
+        `\t\t\t\tTypedIndex: 0`,
+        `\t\t\t}`,
+      );
+    }
+
     geometryBlocks.push(
       `\tGeometry: ${geomId}, "Geometry::${mesh.name}", "Mesh" {`,
       `\t\tVertices: *${flatVerts.length} {`,
@@ -669,7 +1175,86 @@ function glbToFbx(buffer) {
       `\t;Model::${mesh.name}, Model::RootNode`,
       `\tC: "OO",${modelId},0`,
     );
+
+    if (mesh.materialIndex !== null && materialIdByIndex.has(mesh.materialIndex)) {
+      const matId = materialIdByIndex.get(mesh.materialIndex);
+      connections.push(`\tC: "OO",${matId},${modelId}`);
+    }
+
+    // Skinning / Clusters
+    if (mesh.skinIndex !== null && mesh.joints && mesh.weights && skins[mesh.skinIndex]) {
+      const skin = skins[mesh.skinIndex];
+      const skinDeformerId = allocId();
+      deformerCount++;
+
+      deformerBlocks.push(
+        `\tDeformer: ${skinDeformerId}, "Deformer::${skin.name}_${mesh.name}", "Skin" {`,
+        `\t\tVersion: 101`,
+        `\t\tLink_DeformAcuracy: 50`,
+        `\t}`,
+      );
+      connections.push(`\tC: "OO",${skinDeformerId},${geomId}`);
+
+      const perJoint = skin.joints.map(() => ({ indices: [], weights: [] }));
+      for (let vIdx = 0; vIdx < mesh.joints.length; vIdx++) {
+        const j4 = mesh.joints[vIdx];
+        const w4 = mesh.weights[vIdx];
+        for (let k = 0; k < 4; k++) {
+          const jSlot = j4[k];
+          const w = w4[k];
+          if (w > 1e-6 && perJoint[jSlot]) {
+            perJoint[jSlot].indices.push(vIdx);
+            perJoint[jSlot].weights.push(w);
+          }
+        }
+      }
+
+      for (let jSlot = 0; jSlot < skin.joints.length; jSlot++) {
+        const influence = perJoint[jSlot];
+        if (!influence.indices.length) continue;
+        const joint = skin.joints[jSlot];
+        const jModelId = jointModelIdBySkinAndNode.get(`${skin.index}:${joint.nodeIndex}`);
+        if (!jModelId) continue;
+        const clusterId = allocId();
+        deformerCount++;
+
+        deformerBlocks.push(
+          `\tDeformer: ${clusterId}, "SubDeformer::${joint.name}", "Cluster" {`,
+          `\t\tVersion: 100`,
+          `\t\tUserData: "", ""`,
+          `\t\tIndexes: *${influence.indices.length} {`,
+          `\t\t\ta: ${influence.indices.join(",")}`,
+          `\t\t}`,
+          `\t\tWeights: *${influence.weights.length} {`,
+          `\t\t\ta: ${influence.weights.join(",")}`,
+          `\t\t}`,
+          `\t\tTransform: *16 {`,
+          `\t\t\ta: ${joint.inverseBindCol.join(",")}`,
+          `\t\t}`,
+          `\t\tTransformLink: *16 {`,
+          `\t\t\ta: ${joint.worldMatrixCol.join(",")}`,
+          `\t\t}`,
+          `\t}`,
+        );
+
+        connections.push(
+          `\tC: "OO",${clusterId},${skinDeformerId}`,
+          `\tC: "OO",${jModelId},${clusterId}`,
+        );
+      }
+    }
   }
+
+  const defEntries = [
+    `\tObjectType: "Model" {\n\t\tCount: ${modelCount}\n\t}`,
+    `\tObjectType: "Geometry" {\n\t\tCount: ${geomCount}\n\t}`,
+  ];
+  if (materialCount) defEntries.push(`\tObjectType: "Material" {\n\t\tCount: ${materialCount}\n\t}`);
+  if (textureCount) defEntries.push(`\tObjectType: "Texture" {\n\t\tCount: ${textureCount}\n\t}`);
+  if (videoCount) defEntries.push(`\tObjectType: "Video" {\n\t\tCount: ${videoCount}\n\t}`);
+  if (nodeAttrCount) defEntries.push(`\tObjectType: "NodeAttribute" {\n\t\tCount: ${nodeAttrCount}\n\t}`);
+  if (deformerCount) defEntries.push(`\tObjectType: "Deformer" {\n\t\tCount: ${deformerCount}\n\t}`);
+  const totalDefCount = modelCount + geomCount + materialCount + textureCount + videoCount + nodeAttrCount + deformerCount;
 
   const fbx = [
     `; FBX 7.4.0 project file`,
@@ -693,17 +1278,17 @@ function glbToFbx(buffer) {
     `}`,
     `Definitions:  {`,
     `\tVersion: 100`,
-    `\tCount: ${meshes.length * 2}`,
-    `\tObjectType: "Model" {`,
-    `\t\tCount: ${meshes.length}`,
-    `\t}`,
-    `\tObjectType: "Geometry" {`,
-    `\t\tCount: ${meshes.length}`,
-    `\t}`,
+    `\tCount: ${totalDefCount}`,
+    ...defEntries,
     `}`,
     `Objects:  {`,
+    ...nodeAttrBlocks,
     ...geometryBlocks,
     ...modelBlocks,
+    ...materialBlocks,
+    ...textureBlocks,
+    ...videoBlocks,
+    ...deformerBlocks,
     `}`,
     `Connections:  {`,
     ...connections,
@@ -711,11 +1296,17 @@ function glbToFbx(buffer) {
     ``,
   ].join("\n");
 
-  return new TextEncoder().encode(fbx).buffer;
+  return {
+    output: new TextEncoder().encode(fbx).buffer,
+    extension: "fbx",
+    mimeType: "application/octet-stream",
+    hasTextures,
+    hasRig,
+  };
 }
 
 function glbToUsdz(buffer) {
-  const meshes = extractTriangleMeshes(buffer);
+  const { meshes, materials, textures, hasTextures, hasRig } = extractSceneData(buffer);
   const lines = [
     `#usda 1.0`,
     `(`,
@@ -728,9 +1319,84 @@ function glbToUsdz(buffer) {
     `{`,
   ];
 
+  const usedMaterials = new Set(meshes.map((m) => m.materialIndex).filter((idx) => idx !== null));
+  if (usedMaterials.size > 0 && materials.length > 0) {
+    lines.push(`    def Scope "Materials"`, `    {`);
+    for (const matIdx of usedMaterials) {
+      const mat = materials[matIdx];
+      if (!mat) continue;
+      const [r, g, b] = mat.baseColorFactor;
+      const [er, eg, eb] = mat.emissiveFactor;
+      lines.push(
+        `        def Material "${mat.name}"`,
+        `        {`,
+        `            token outputs:surface.connect = </Scene/Materials/${mat.name}/PBRShader.outputs:surface>`,
+        `            def Shader "PBRShader"`,
+        `            {`,
+        `                uniform token info:id = "UsdPreviewSurface"`,
+      );
+
+      if (mat.baseColorTexture) {
+        lines.push(`                color3f inputs:diffuseColor.connect = </Scene/Materials/${mat.name}/BaseColorTex.outputs:rgb>`);
+      } else {
+        lines.push(`                color3f inputs:diffuseColor = (${r}, ${g}, ${b})`);
+      }
+
+      if (mat.normalTexture) {
+        lines.push(`                normal3f inputs:normal.connect = </Scene/Materials/${mat.name}/NormalTex.outputs:rgb>`);
+      }
+
+      if (mat.emissiveTexture) {
+        lines.push(`                color3f inputs:emissiveColor.connect = </Scene/Materials/${mat.name}/EmissiveTex.outputs:rgb>`);
+      } else if (er || eg || eb) {
+        lines.push(`                color3f inputs:emissiveColor = (${er}, ${eg}, ${eb})`);
+      }
+
+      lines.push(
+        `                float inputs:metallic = ${mat.metallicFactor}`,
+        `                float inputs:roughness = ${mat.roughnessFactor}`,
+        `                token outputs:surface`,
+        `            }`,
+      );
+
+      const hasAnyTex = mat.baseColorTexture || mat.normalTexture || mat.emissiveTexture;
+      if (hasAnyTex) {
+        lines.push(
+          `            def Shader "PrimvarReader"`,
+          `            {`,
+          `                uniform token info:id = "UsdPrimvarReader_float2"`,
+          `                token inputs:varname = "st"`,
+          `                float2 outputs:result`,
+          `            }`,
+        );
+      }
+
+      const emitTex = (shaderName, tex, sourceColorSpace) => {
+        if (!tex) return;
+        lines.push(
+          `            def Shader "${shaderName}"`,
+          `            {`,
+          `                uniform token info:id = "UsdUVTexture"`,
+          `                asset inputs:file = @textures/${tex.filename}@`,
+          `                float2 inputs:st.connect = </Scene/Materials/${mat.name}/PrimvarReader.outputs:result>`,
+          `                token inputs:sourceColorSpace = "${sourceColorSpace}"`,
+          `                float3 outputs:rgb`,
+          `            }`,
+        );
+      };
+      emitTex("BaseColorTex", mat.baseColorTexture, "sRGB");
+      emitTex("NormalTex", mat.normalTexture, "raw");
+      emitTex("EmissiveTex", mat.emissiveTexture, "sRGB");
+
+      lines.push(`        }`);
+    }
+    lines.push(`    }`);
+  }
+
   for (const mesh of meshes) {
     const faceCounts = new Array(mesh.indices.length / 3).fill(3);
     const points = mesh.vertices.map((v) => `(${v[0]}, ${v[1]}, ${v[2]})`).join(", ");
+    const mat = mesh.materialIndex !== null ? materials[mesh.materialIndex] : null;
 
     lines.push(
       `    def Mesh "${mesh.name}"`,
@@ -739,6 +1405,10 @@ function glbToUsdz(buffer) {
       `        int[] faceVertexIndices = [${mesh.indices.join(", ")}]`,
       `        point3f[] points = [${points}]`,
     );
+
+    if (mat) {
+      lines.push(`        rel material:binding = </Scene/Materials/${mat.name}>`);
+    }
 
     if (mesh.normals) {
       const normals = mesh.normals.map((n) => `(${n[0]}, ${n[1]}, ${n[2]})`).join(", ");
@@ -765,34 +1435,73 @@ function glbToUsdz(buffer) {
   }
 
   lines.push(`}`, ``);
-  return buildZipStore([{ name: "model.usda", data: lines.join("\n") }], 64);
+  const zipFiles = [
+    { name: "model.usda", data: lines.join("\n") },
+    ...textures.map((tex) => ({ name: `textures/${tex.filename}`, data: tex.bytes })),
+  ];
+  return {
+    output: buildZipStore(zipFiles, 64),
+    extension: "usdz",
+    mimeType: "model/vnd.usdz+zip",
+    hasTextures,
+    hasRig,
+  };
 }
 
 async function convert(buffer, format, decoderJs, decoderWasm) {
   const mod = await getMeshyModule(decoderJs, decoderWasm);
   const result = mod.processMeshyFile(new Uint8Array(buffer));
   if (!result?.success) throw new Error(result?.error || "Failed to decode .meshy.");
-  const glb = result.data instanceof Uint8Array ? result.data.buffer.slice(result.data.byteOffset, result.data.byteOffset + result.data.byteLength) : result.data;
-  if (format === "glb") return glb;
-  if (format === "obj") return glbToObj(glb);
-  if (format === "stl") return glbToBinaryStl(glb);
-  if (format === "3mf") return glbTo3mf(glb);
+  const glb = result.data instanceof Uint8Array
+    ? result.data.buffer.slice(result.data.byteOffset, result.data.byteOffset + result.data.byteLength)
+    : result.data;
+
+  if (format === "glb") {
+    const features = inspectGlbFeatures(glb);
+    return {
+      output: glb,
+      extension: "glb",
+      mimeType: "model/gltf-binary",
+      ...features,
+    };
+  }
+  if (format === "obj") return glbToObjOrZip(glb);
+  if (format === "stl") {
+    return { output: glbToBinaryStl(glb), extension: "stl", mimeType: "model/stl", hasTextures: false, hasRig: false };
+  }
+  if (format === "3mf") {
+    return { output: glbTo3mf(glb), extension: "3mf", mimeType: "model/3mf", hasTextures: false, hasRig: false };
+  }
   if (format === "fbx") return glbToFbx(glb);
   if (format === "usdz") return glbToUsdz(glb);
-  if (format === "dxf") return glbToDxf(glb);
+  if (format === "dxf") {
+    return { output: glbToDxf(glb), extension: "dxf", mimeType: "application/dxf", hasTextures: false, hasRig: false };
+  }
   throw new Error(`Unsupported output format: ${format}`);
 }
 
 window.addEventListener("message", async (event) => {
   if (event.data?.type !== "convert") return;
   try {
-    const output = await convert(
+    const result = await convert(
       event.data.buffer,
       event.data.format,
       event.data.decoderJs,
       event.data.decoderWasm
     );
-    event.source.postMessage({ id: event.data.id, ok: true, output }, event.origin, [output]);
+    event.source.postMessage(
+      {
+        id: event.data.id,
+        ok: true,
+        output: result.output,
+        extension: result.extension,
+        mimeType: result.mimeType,
+        hasTextures: result.hasTextures,
+        hasRig: result.hasRig,
+      },
+      event.origin,
+      [result.output]
+    );
   } catch (error) {
     event.source.postMessage({ id: event.data.id, ok: false, error: error.message }, event.origin);
   }

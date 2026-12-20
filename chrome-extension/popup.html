@@ -17,6 +17,14 @@
         <span class="badge" id="model-count">Ready</span>
       </header>
 
+      <section class="update-banner" id="update-banner" hidden>
+        <div class="update-copy">
+          <strong id="update-title">Aggiornamento disponibile</strong>
+          <span id="update-subtitle"></span>
+        </div>
+        <button type="button" class="update-btn" id="update-now-btn">Aggiorna</button>
+      </section>
+
       <ol class="steps">
         <li>Open a 3D model on <strong>meshy.ai</strong> and open <strong>Download Settings</strong>.</li>
         <li>Pick a format from the <strong>Format</strong> dropdown.</li>
@@ -28,6 +36,23 @@
         <span class="pin pin-1">1</span>
         <span class="pin pin-2">2</span>
       </figure>
+
+      <section class="variants" id="variants-section" hidden>
+        <div class="variants-header">
+          <span>Detected variants</span>
+          <select id="format-select" aria-label="Export format">
+            <option value="glb">GLB (best: rig + textures)</option>
+            <option value="fbx">FBX (rig + materials)</option>
+            <option value="obj">OBJ (+ MTL/textures ZIP)</option>
+            <option value="usdz">USDZ (textures)</option>
+            <option value="stl">STL</option>
+            <option value="3mf">3MF</option>
+            <option value="dxf">DXF</option>
+          </select>
+        </div>
+        <div class="variant-list" id="variant-list"></div>
+        <p class="popup-status" id="popup-status" hidden></p>
+      </section>
 
       <div class="formats">
         <span>STL</span>
@@ -42,6 +67,11 @@
       <p class="note">
         <strong>Note:</strong> <code>.blend</code> requires Blender — to open the model in Blender, pick <strong>GLB</strong>, <strong>FBX</strong>, or <strong>OBJ</strong>.
       </p>
+
+      <footer class="version-bar">
+        <span id="version-label">v0.4.0</span>
+        <button type="button" class="check-update-btn" id="check-update-btn">Controlla aggiornamenti</button>
+      </footer>
     </main>
 
     <script src="popup.js"></script>

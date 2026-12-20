@@ -5,22 +5,25 @@
 <h1 align="center">Meshy To STL</h1>
 
 <p align="center">
-  A local, zero-setup Chromium extension that lets you download <code>.meshy</code> 3D models directly from <strong>meshy.ai</strong> in <strong>7 formats</strong> using the site's own Download button.
+  A local, zero-setup Chromium extension that lets you download <code>.meshy</code> 3D models directly from <strong>meshy.ai</strong> in <strong>7 formats</strong> — with support for <strong>Rig &amp; Retexture</strong> variants, textures/materials, and built-in update notifications.
 </p>
 
 ---
 
-## What's New in This Fork
+## What's New in This Fork (v0.4.0)
 
-Compared to the original extension, this fork focuses on **simplicity, cleaner UX, and broader format compatibility**:
+Compared to the original extension, this fork focuses on **simplicity, cleaner UX, broader format compatibility, and seamless variant handling**:
 
 | Area | Original | This Fork |
 | --- | --- | --- |
 | **Export formats** | 3 (`STL`, `OBJ`, `GLB`) | **7** (`STL`, `3MF`, `OBJ`, `GLB`, `FBX`, `USDZ`, `DXF`) |
-| **Workflow** | Open popup, pick URL, pick format, download | **Direct in-page download** — pick a format in Meshy's *Download Settings* and click the green **Download** button |
+| **Textures & Rig export** | Geometry only | **GLB** passthrough (full PBR + rig + animations), **FBX** (materials, textures, `LimbNode` skeleton & `Skin`/`Cluster` weights), **OBJ** (normals, UVs, `.mtl` + textures `.zip` when textured), **USDZ** (embedded `UsdPreviewSurface` textures) |
+| **Rig & Retexture variants** | Single blind `links[0]` URL | Recency-ordered tracking, variant tagging (`RIG`, `RETEXTURE`, `ANIMATE`, `MODEL`), smart context matching, and **popup variant picker** |
+| **Workflow** | Open popup, pick URL, pick format, download | **Direct in-page download** — pick a format in Meshy's *Download Settings* (or Rig/Retexture panels) and click the green **Download** button |
 | **Decoder setup** | Mandatory `setup-vendor.sh` / `.ps1` script | **Zero setup** — automatically downloads & caches `mesh_loader.js` / `.wasm` in IndexedDB on first use |
-| **Feedback** | Popup status bar | Non-intrusive fixed **toast notification** (never alters or breaks the page layout) |
-| **Extension popup** | Manual link list & controls | Clean **visual quick-start guide** with annotated screenshot & live model detection badge |
+| **Updates** | Manual git pull | Built-in **update checker** (popup banner, `!` badge, desktop notification) + optional **one-click native updater** (`native-updater/install.sh`) |
+| **Feedback** | Popup status bar | Non-intrusive fixed **toast notification** showing exported format and included extras (`textures`, `rig`) |
+| **Extension popup** | Manual link list & controls | Clean **visual quick-start guide**, live model detection badge, **variant selector**, and update controls |
 | **Branding** | Default placeholder icon | Custom transparent cube logo (`16`, `32`, `48`, `128` px) |
 
 ---
@@ -33,20 +36,31 @@ All conversions run **100% locally in your browser** inside a sandboxed WebAssem
 | --- | --- | --- | --- |
 | **STL** | `.stl` | Binary triangle mesh | Standard 3D printing |
 | **3MF** | `.3mf` | ZIP container with 3MF Core XML (`3D/3dmodel.model`) | Modern 3D printing slicers (PrusaSlicer, Bambu Studio, Cura) |
-| **OBJ** | `.obj` | Wavefront OBJ ASCII mesh | 3D editors & broad compatibility |
-| **GLB** | `.glb` | Decoded binary glTF 2.0 (keeps materials, PBR & textures) | Web viewers, Three.js, Godot, Blender import |
-| **FBX** | `.fbx` | FBX 7.4 ASCII (vertices, indices, normals & UVs) | Game engines (Unity, Unreal Engine) & DCC tools |
-| **USDZ** | `.usdz` | Uncompressed, 64-byte aligned ZIP containing `model.usda` (normals & UVs) | Apple AR Quick Look (iOS / macOS) |
+| **OBJ** | `.obj` or `.zip` | Wavefront OBJ ASCII with normals & UVs; bundled as `.zip` (`model.obj` + `model.mtl` + textures) when textures are present | 3D editors & broad compatibility |
+| **GLB** | `.glb` | Decoded binary glTF 2.0 (keeps full PBR materials, textures, skeleton, skinning & animations) | Web viewers, Three.js, Godot, Blender import (recommended) |
+| **FBX** | `.fbx` | FBX 7.4 ASCII (normals, UVs, `Material`/`Texture`/`Video`, plus `LimbNode` skeleton & `Skin`/`Cluster` weights when rigged) | Game engines (Unity, Unreal Engine) & DCC tools |
+| **USDZ** | `.usdz` | Uncompressed, 64-byte aligned ZIP containing `model.usda`, normals, UVs, `UsdPreviewSurface` materials & embedded textures | Apple AR Quick Look (iOS / macOS) |
 | **DXF** | `.dxf` | AutoCAD ASCII DXF (`AC1009`) with `3DFACE` entities | CAD applications |
 
 > **Why isn't `.blend` included?**
-> `.blend` is a proprietary binary memory dump of Blender's internal C structures (`SDNA`) and cannot be generated reliably in a browser without running Blender itself. To open your model in Blender, export as **GLB** (recommended — preserves textures & PBR materials), **FBX**, or **OBJ**, then use `File → Import`.
+> `.blend` is a proprietary binary memory dump of Blender's internal C structures (`SDNA`) and cannot be generated reliably in a browser without running Blender itself. To open your model in Blender, export as **GLB** (recommended — preserves textures, PBR materials, rig & animations), **FBX**, or **OBJ**, then use `File → Import`.
+
+---
+
+## Rig & Retexture Variants
+
+- When viewing a model that has **already been rigged or retextured** on `meshy.ai`, the extension tracks every loaded `.meshy` URL in recency order and tags each variant (`RIG`, `RETEXTURE`, `ANIMATE`, or `MODEL`).
+- Clicking **Download** inside Meshy's download modal/panel automatically picks the most relevant loaded variant (or the latest requested `.meshy`).
+- Opening the extension popup displays a **Detected variants** list so you can manually choose any specific variant and export format directly.
+- Toast notifications confirm whether the downloaded file includes `textures` and/or `rig`.
+
+> **Note:** Meshy's AI **auto-rigging** and **retexturing** generation run on Meshy's servers and cannot be unlocked or executed locally by a browser extension. This extension only decodes and exports `.meshy` files that are already loaded in your browser.
 
 ---
 
 ## Installation
 
-No scripts or build steps are required — download or clone this repository and load the `chrome-extension` folder in your browser.
+No build steps are required — download or clone this repository and load the `chrome-extension` folder in your browser.
 
 ```bash
 git clone https://github.com/Lotverp/meshy-ai-to-stl.git
@@ -88,19 +102,45 @@ git clone https://github.com/Lotverp/meshy-ai-to-stl.git
 3. Click **Load unpacked**.
 4. Select the `chrome-extension` folder.
 
-> **Browser compatibility:** This extension uses Chromium Manifest V3 APIs (`chrome.offscreen`, `chrome.downloads`, `chrome.webRequest`) and works on all modern Chromium browsers. Safari and Firefox are not supported.
+> **Browser compatibility:** This extension uses Chromium Manifest V3 APIs (`chrome.offscreen`, `chrome.downloads`, `chrome.webRequest`, `chrome.alarms`, `chrome.notifications`, `chrome.storage`) and works on all modern Chromium browsers. Safari and Firefox are not supported.
+
+---
+
+## Automatic Update Notifications
+
+The extension periodically checks `chrome-extension/manifest.json` on GitHub (`main` branch) on startup, every 6 hours, or manually via **Controlla aggiornamenti** in the popup.
+
+When a newer version is available:
+- A `!` badge appears on the extension icon.
+- A desktop notification is shown with an **Aggiorna ora** button.
+- An update banner appears at the top of the popup with an **Aggiorna** button.
+
+### Optional: One-Click Auto-Update (Linux)
+
+For security reasons, Chrome does not allow unpacked extensions to overwrite their own files or run `git pull` directly. Without the helper below, clicking **Aggiorna** downloads the latest `.zip` archive as a fallback.
+
+To enable true **one-click automatic updates** (`git pull --ff-only origin main` + automatic extension reload), register the included Native Messaging host **once**:
+
+1. Open `chrome://extensions` and copy the **ID** of **Meshy To STL** (32 characters).
+2. Run:
+   ```bash
+   ./native-updater/install.sh <EXTENSION_ID>
+   ```
+3. Reload the extension in `chrome://extensions`.
+
+From then on, clicking **Aggiorna** pulls the latest changes and reloads the extension automatically.
+
+> Note: Fully zero-command auto-updates for all users/OSes require publishing the extension on the Chrome Web Store.
 
 ---
 
 ## How to Use
 
-1. Open any 3D model on **meshy.ai**.
-2. Open the **Download Settings** panel.
+1. Open any 3D model on **meshy.ai** (base, retextured, or rigged).
+2. Open the **Download Settings** (or Rig/Retexture download) panel.
 3. Choose your desired format from the **Format** dropdown (`STL`, `3MF`, `OBJ`, `GLB`, `FBX`, `USDZ`, or `DXF`).
-4. Click the green **Download** button.
-5. The extension intercepts the click, decodes the `.meshy` file locally in the background, converts it to the selected format, and starts the download automatically.
-
-Clicking the extension icon in your browser toolbar opens a quick-start guide showing a live detection badge (`On meshy.ai` / `1 model ready`).
+4. Click the green **Download** button — or open the extension popup and pick a specific variant from **Detected variants**.
+5. The extension decodes the `.meshy` file locally in the background, converts it to the selected format (preserving textures/rig where supported), and starts the download automatically.
 
 <p align="center">
   <img src="chrome-extension/assets/download-settings.png" width="280" alt="Meshy.ai Download Settings panel">
@@ -112,12 +152,13 @@ Clicking the extension icon in your browser toolbar opens a quick-start guide sh
 
 ```text
 meshy.ai page (content.js)
-   └─ Intercepts green Download button inside Download Settings
-   └─ Reads selected format & detected .meshy URL
+   └─ Intercepts green Download button inside Download Settings / Rig / Retexture panels
+   └─ Reads selected format & picks best matching .meshy URL
         │
         ▼
 Service worker (background.js)
-   └─ Tracks .meshy network requests per tab via webRequest
+   └─ Tracks .meshy network requests per tab in recency order + tags variant kind
+   └─ Runs update checker (chrome.alarms + GitHub manifest) & native updater bridge
    └─ Spawns offscreen document (offscreen.html / offscreen.js)
         │
         ▼
@@ -129,7 +170,8 @@ Offscreen document (offscreen.js)
         ▼
 Sandboxed converter (sandbox.js)
    └─ Decodes .meshy → GLB via mesh_loader.wasm
-   └─ Converts GLB → STL / 3MF / OBJ / FBX / USDZ / DXF
+   └─ Extracts PBR materials, embedded textures & skin/rig data
+   └─ Exports GLB / OBJ(+MTL+ZIP) / FBX(+rig+materials) / USDZ(+textures) / STL / 3MF / DXF
         │
         ▼
 chrome.downloads.download() → Saves file locally
@@ -149,11 +191,14 @@ chrome.downloads.download() → Saves file locally
 .
 ├── chrome-extension/
 │   ├── assets/             # Extension icons (16/32/48/128) & guide screenshot
-│   ├── background.js       # MV3 service worker (request tracking & downloads)
-│   ├── content.js          # In-page Download Settings hook & toast notifications
+│   ├── background.js       # MV3 service worker (variant tracking, downloads, updater)
+│   ├── content.js          # In-page Download panel hook & toast notifications
 │   ├── offscreen.html/js   # Offscreen bridge & IndexedDB decoder cache
-│   ├── sandbox.html/js     # WebAssembly decoder & 7-format mesh exporters
-│   ├── popup.html/css/js   # Visual quick-start guide & live status badge
-│   └── manifest.json       # Manifest V3 configuration
+│   ├── sandbox.html/js     # WebAssembly decoder & 7-format exporters (textures + rig)
+│   ├── popup.html/css/js   # Quick-start guide, variant picker & update banner
+│   └── manifest.json       # Manifest V3 configuration (v0.4.0)
+├── native-updater/
+│   ├── updater.py          # Chrome Native Messaging host (git pull --ff-only)
+│   └── install.sh          # One-time Linux installer for Chromium browsers
 └── glb-to-stl.js           # Optional Node.js CLI converter (GLB → STL)
 ```

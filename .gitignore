@@ -4,3 +4,6 @@
 
 chrome-extension/vendor/*
 !chrome-extension/vendor/.gitkeep
+
+__pycache__/
+*.pyc

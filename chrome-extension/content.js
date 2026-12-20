@@ -49,12 +49,42 @@ function isMeshySite() {
   return /(^|\.)meshy\.ai$/i.test(location.hostname);
 }
 
-async function getAllMeshyLinks() {
-  const all = new Set();
+async function getAllMeshyItems() {
   const remembered = await chrome.runtime.sendMessage({ type: "get-meshy-requests" }).catch(() => null);
-  for (const link of remembered?.links || []) all.add(link);
-  for (const link of collectMeshyLinks()) all.add(link);
-  return [...all];
+  const items = Array.isArray(remembered?.items) ? [...remembered.items] : [];
+  const seen = new Set(items.map((item) => item.url));
+
+  for (const link of remembered?.links || []) {
+    if (!seen.has(link)) {
+      items.push({ url: link, kind: "model", seenAt: 0 });
+      seen.add(link);
+    }
+  }
+  for (const link of collectMeshyLinks()) {
+    if (!seen.has(link)) {
+      items.push({ url: link, kind: "model", seenAt: 0 });
+      seen.add(link);
+    }
+  }
+  return items;
+}
+
+function inferPageContextKind(container) {
+  const text = `${location.pathname} ${location.search} ${container?.innerText || ""}`.toLowerCase();
+  if (/\b(rigging|rigged|auto[- ]?rig|skeleton)\b/.test(text)) return "rig";
+  if (/\b(retexture|retextured|retexturing)\b/.test(text)) return "retexture";
+  if (/\b(animation|animate|motion)\b/.test(text)) return "animate";
+  return null;
+}
+
+function pickBestMeshyUrl(items, container) {
+  if (!items.length) return null;
+  const contextKind = inferPageContextKind(container);
+  if (contextKind) {
+    const match = items.find((item) => item.kind === contextKind);
+    if (match) return match.url;
+  }
+  return items[0].url;
 }
 
 function isDownloadButton(el) {
@@ -68,7 +98,8 @@ function findDownloadSettingsContainer(button) {
   let node = button.parentElement;
   for (let depth = 0; depth < 8 && node && node !== document.body; depth++, node = node.parentElement) {
     const text = node.innerText || "";
-    if (/download settings/i.test(text) || (/\bformat\b/i.test(text) && /\b(origin|resize|height)\b/i.test(text))) {
+    if (/download settings/i.test(text)) return node;
+    if (/\bformat\b/i.test(text) && /\b(origin|resize|height|texture|rig|skeleton|animation|armature|t-pose|a-pose)\b/i.test(text)) {
       return node;
     }
   }
@@ -203,8 +234,8 @@ async function handleModalDownloadClick(button, container) {
     return;
   }
 
-  const links = await getAllMeshyLinks();
-  const url = links[0];
+  const items = await getAllMeshyItems();
+  const url = pickBestMeshyUrl(items, container);
   if (!url) {
     showStatus(button, "No .meshy file detected yet. Reload the page and try again.", true);
     return;
@@ -222,7 +253,12 @@ async function handleModalDownloadClick(button, container) {
       format,
     });
     if (!response?.ok) throw new Error(response?.error || "Download failed.");
-    showStatus(button, `✓ ${format.toUpperCase()} downloaded!`);
+    const extras = [];
+    if (response.hasTextures) extras.push("textures");
+    if (response.hasRig) extras.push("rig");
+    const ext = response.filename?.split(".").pop()?.toUpperCase() || format.toUpperCase();
+    const suffix = extras.length ? ` (${extras.join(" + ")})` : "";
+    showStatus(button, `✓ ${ext} downloaded${suffix}!`);
   } catch (error) {
     showStatus(button, `Error: ${error.message}`, true);
   } finally {

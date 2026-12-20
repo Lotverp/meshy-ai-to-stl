@@ -130,8 +130,17 @@ function convertInSandbox(buffer, format, decoderFiles) {
     const onMessage = (event) => {
       if (event.source !== sandboxFrame.contentWindow || event.data?.id !== id) return;
       window.removeEventListener("message", onMessage);
-      if (event.data.ok) resolve(event.data.output);
-      else reject(new Error(event.data.error || "Conversion failed"));
+      if (event.data.ok) {
+        resolve({
+          output: event.data.output,
+          extension: event.data.extension || format,
+          mimeType: event.data.mimeType || mimeTypes[format] || "application/octet-stream",
+          hasTextures: Boolean(event.data.hasTextures),
+          hasRig: Boolean(event.data.hasRig),
+        });
+      } else {
+        reject(new Error(event.data.error || "Conversion failed"));
+      }
     };
     window.addEventListener("message", onMessage);
 
@@ -163,13 +172,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       fetchArrayBuffer(url),
       getDecoderFiles(),
     ]);
-    const output = await convertInSandbox(buffer, format, decoderFiles);
-    const mimeType = mimeTypes[format] || "application/octet-stream";
-    const blob = new Blob([output], { type: mimeType });
+    const result = await convertInSandbox(buffer, format, decoderFiles);
+    const blob = new Blob([result.output], { type: result.mimeType });
     const objectUrl = URL.createObjectURL(blob);
     setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
-    const filename = `${baseNameFromUrl(url)}.${format}`;
-    sendResponse({ ok: true, objectUrl, filename });
+    const filename = `${baseNameFromUrl(url)}.${result.extension}`;
+    sendResponse({
+      ok: true,
+      objectUrl,
+      filename,
+      hasTextures: result.hasTextures,
+      hasRig: result.hasRig,
+    });
   })().catch((error) => {
     sendResponse({ ok: false, error: error.message || "Conversion failed" });
   });
