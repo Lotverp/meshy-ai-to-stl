@@ -10,20 +10,22 @@
 
 ---
 
-## What's New in This Fork (v0.4.0)
+## What's New in This Fork (v0.4.1)
 
-Compared to the original extension, this fork focuses on **simplicity, cleaner UX, broader format compatibility, and seamless variant handling**:
+Compared to the original extension, this fork focuses on **simplicity, speed, broader format compatibility, and seamless variant handling**:
 
 | Area | Original | This Fork |
 | --- | --- | --- |
 | **Export formats** | 3 (`STL`, `OBJ`, `GLB`) | **7** (`STL`, `3MF`, `OBJ`, `GLB`, `FBX`, `USDZ`, `DXF`) |
+| **High-poly performance** | Full string join (`Invalid string length` on big meshes) | **Chunked streaming writers** (`Uint8Array` chunks) for `OBJ`, `3MF`, and `DXF` + **zero-copy GLB** inspection & passthrough |
 | **Textures & Rig export** | Geometry only | **GLB** passthrough (full PBR + rig + animations), **FBX** (materials, textures, `LimbNode` skeleton & `Skin`/`Cluster` weights), **OBJ** (normals, UVs, `.mtl` + textures `.zip` when textured), **USDZ** (embedded `UsdPreviewSurface` textures) |
 | **Rig & Retexture variants** | Single blind `links[0]` URL | Recency-ordered tracking, variant tagging (`RIG`, `RETEXTURE`, `ANIMATE`, `MODEL`), smart context matching, and **popup variant picker** |
-| **Workflow** | Open popup, pick URL, pick format, download | **Direct in-page download** — pick a format in Meshy's *Download Settings* (or Rig/Retexture panels) and click the green **Download** button |
+| **Format detection** | Basic `<select>` lookup | Reads `<select>`, active/selected pills (`aria-selected`, `aria-pressed`, `aria-checked`, `data-state`), combobox triggers, and the `Format` label field |
+| **Workflow** | Open popup, pick URL, pick format, download | **Direct in-page download** — pick a format in Meshy's *Download Settings* and click the green **Download** button |
 | **Decoder setup** | Mandatory `setup-vendor.sh` / `.ps1` script | **Zero setup** — automatically downloads & caches `mesh_loader.js` / `.wasm` in IndexedDB on first use |
-| **Updates** | Manual git pull | Built-in **update checker** (popup banner, `!` badge, desktop notification) + optional **one-click native updater** (`native-updater/install.sh`) |
-| **Feedback** | Popup status bar | Non-intrusive fixed **toast notification** showing exported format and included extras (`textures`, `rig`) |
-| **Extension popup** | Manual link list & controls | Clean **visual quick-start guide**, live model detection badge, **variant selector**, and update controls |
+| **Updates** | Manual git pull | Built-in **update checker** (visible **Check for updates** bar at the top, update banner, `!` badge, desktop notification) + optional **one-click native updater** (`native-updater/install.sh`) |
+| **Feedback** | Popup status bar | Non-intrusive fixed **toast notification** showing exported format and included extras (`textures`, `rig`), plus reload warning if extension context was invalidated |
+| **Extension popup** | Manual link list & controls | Clean **English UI** with **GitHub link & version badge**, visual quick-start guide, **Check for updates** bar, and **Detected variants** selector |
 | **Branding** | Default placeholder icon | Custom transparent cube logo (`16`, `32`, `48`, `128` px) |
 
 ---
@@ -108,16 +110,16 @@ git clone https://github.com/Lotverp/meshy-ai-to-stl.git
 
 ## Automatic Update Notifications
 
-The extension periodically checks `chrome-extension/manifest.json` on GitHub (`main` branch) on startup, every 6 hours, or manually via **Controlla aggiornamenti** in the popup.
+The extension periodically checks `chrome-extension/manifest.json` on GitHub (`main` branch) on startup, every 6 hours, or manually via the **Check for updates** bar at the top of the popup.
 
 When a newer version is available:
 - A `!` badge appears on the extension icon.
-- A desktop notification is shown with an **Aggiorna ora** button.
-- An update banner appears at the top of the popup with an **Aggiorna** button.
+- A desktop notification is shown with an **Update now** button.
+- An update banner appears at the top of the popup with an **Update** button (hidden automatically whenever you are already on the latest version).
 
 ### Optional: One-Click Auto-Update (Linux)
 
-For security reasons, Chrome does not allow unpacked extensions to overwrite their own files or run `git pull` directly. Without the helper below, clicking **Aggiorna** downloads the latest `.zip` archive as a fallback.
+For security reasons, Chrome does not allow unpacked extensions to overwrite their own files or run `git pull` directly. Without the helper below, clicking **Update** downloads the latest `.zip` archive as a fallback.
 
 To enable true **one-click automatic updates** (`git pull --ff-only origin main` + automatic extension reload), register the included Native Messaging host **once**:
 
@@ -128,7 +130,7 @@ To enable true **one-click automatic updates** (`git pull --ff-only origin main`
    ```
 3. Reload the extension in `chrome://extensions`.
 
-From then on, clicking **Aggiorna** pulls the latest changes and reloads the extension automatically.
+From then on, clicking **Update** pulls the latest changes and reloads the extension automatically.
 
 > Note: Fully zero-command auto-updates for all users/OSes require publishing the extension on the Chrome Web Store.
 
@@ -195,8 +197,8 @@ chrome.downloads.download() → Saves file locally
 │   ├── content.js          # In-page Download panel hook & toast notifications
 │   ├── offscreen.html/js   # Offscreen bridge & IndexedDB decoder cache
 │   ├── sandbox.html/js     # WebAssembly decoder & 7-format exporters (textures + rig)
-│   ├── popup.html/css/js   # Quick-start guide, variant picker & update banner
-│   └── manifest.json       # Manifest V3 configuration (v0.4.0)
+│   ├── popup.html/css/js   # English quick-start guide, GitHub link, version pill, update bar & variant picker
+│   └── manifest.json       # Manifest V3 configuration (v0.4.1)
 ├── native-updater/
 │   ├── updater.py          # Chrome Native Messaging host (git pull --ff-only)
 │   └── install.sh          # One-time Linux installer for Chromium browsers
