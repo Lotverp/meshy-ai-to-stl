@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Meshy To STL",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Finds .meshy files in the current tab and converts them to STL, 3MF, OBJ, GLB, FBX, USDZ, or DXF.",
   "icons": {
     "16": "assets/icon-16.png",

@@ -318,15 +318,20 @@ function openAgentFormatPicker(anchorEl) {
   const rect = anchorEl.getBoundingClientRect();
   const host = document.createElement("div");
   host.id = PICKER_ID;
-  const top = Math.min(window.innerHeight - 120, Math.max(12, rect.bottom + 8));
-  const left = Math.min(window.innerWidth - 260, Math.max(12, rect.left));
-  host.style.cssText = `position:fixed;top:${top}px;left:${left}px;z-index:2147483647;`;
+  const pickerHeight = 92;
+  const preferBelow = rect.bottom + 8 + pickerHeight <= window.innerHeight - 12;
+  const top = preferBelow
+    ? Math.max(12, rect.bottom + 8)
+    : Math.max(12, rect.top - pickerHeight - 8);
+  const left = Math.min(window.innerWidth - 252, Math.max(12, rect.left));
+  host.style.cssText = `position:fixed;top:${top}px;left:${left}px;z-index:2147483647;pointer-events:auto !important;`;
 
   const shadow = host.attachShadow({ mode: "open" });
   const formats = ["glb", "stl", "3mf", "obj", "fbx", "usdz", "dxf"];
   shadow.innerHTML = `
     <style>
       .picker {
+        pointer-events: auto !important;
         background: #17191f;
         border: 1px solid rgba(197, 255, 65, 0.45);
         border-radius: 10px;
@@ -361,6 +366,7 @@ function openAgentFormatPicker(anchorEl) {
         gap: 6px;
       }
       .fmt {
+        pointer-events: auto !important;
         padding: 6px 4px;
         border-radius: 6px;
         border: 1px solid rgba(255, 255, 255, 0.14);
@@ -394,19 +400,32 @@ function openAgentFormatPicker(anchorEl) {
     </div>
   `;
 
-  shadow.querySelector(".close").addEventListener("click", closeFormatPicker);
+  // Stop pointer/mouse/click events from bubbling into Radix Dialog/Menu outside-click handlers
+  for (const evtName of ["pointerdown", "pointerup", "mousedown", "mouseup", "click"]) {
+    host.addEventListener(evtName, (ev) => ev.stopPropagation());
+  }
+
+  shadow.querySelector(".close").addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    closeFormatPicker();
+  });
   shadow.querySelectorAll(".fmt").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
       const fmt = btn.dataset.format;
       closeFormatPicker();
       startLocalDownload(anchorEl, fmt, null);
     });
   });
 
-  document.body.append(host);
+  // Mount inside an open Radix dialog when applicable so it stays interactive inside modal focus traps
+  const dialogParent = anchorEl.closest("[role='dialog']");
+  const mountTarget = dialogParent || document.body;
+  mountTarget.append(host);
 
   const onOutsideClick = (ev) => {
-    if (!host.contains(ev.target)) {
+    const path = typeof ev.composedPath === "function" ? ev.composedPath() : [];
+    if (!host.contains(ev.target) && !path.includes(host)) {
       closeFormatPicker();
       document.removeEventListener("mousedown", onOutsideClick, true);
       document.removeEventListener("keydown", onEscape, true);
