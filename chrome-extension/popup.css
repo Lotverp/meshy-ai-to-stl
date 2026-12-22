@@ -251,6 +251,11 @@ h1 {
   color: #fcd34d;
 }
 
+.kind-tag.relief {
+  background: rgba(52, 211, 153, 0.2);
+  color: #6ee7b7;
+}
+
 .variant-name {
   font-size: 11px;
   color: var(--muted);

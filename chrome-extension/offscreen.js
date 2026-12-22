@@ -20,11 +20,17 @@ const mimeTypes = {
 function baseNameFromUrl(value) {
   try {
     const path = new URL(value).pathname.split("/").pop() || "model.meshy";
-    const decoded = decodeURIComponent(path).replace(/\.meshy$/i, "");
+    const decoded = decodeURIComponent(path).replace(/\.(meshy|glb)$/i, "");
     return decoded.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/g, "") || "model";
   } catch {
     return "model";
   }
+}
+
+function isGlbBuffer(buffer) {
+  if (!buffer || buffer.byteLength < 12) return false;
+  const view = new DataView(buffer);
+  return view.getUint32(0, true) === 0x46546c67 && view.getUint32(4, true) === 2;
 }
 
 function openCacheDb() {
@@ -145,13 +151,14 @@ function convertInSandbox(buffer, format, decoderFiles) {
     window.addEventListener("message", onMessage);
 
     // Clone buffers so cached decoder bytes aren't detached by transfer.
-    const decoderJs = decoderFiles.decoderJs.slice(0);
-    const decoderWasm = decoderFiles.decoderWasm.slice(0);
-    sandboxFrame.contentWindow.postMessage(
-      { type: "convert", id, format, buffer, decoderJs, decoderWasm },
-      "*",
-      [buffer, decoderJs, decoderWasm]
-    );
+    const msg = { type: "convert", id, format, buffer };
+    const transfer = [buffer];
+    if (decoderFiles?.decoderJs && decoderFiles?.decoderWasm) {
+      msg.decoderJs = decoderFiles.decoderJs.slice(0);
+      msg.decoderWasm = decoderFiles.decoderWasm.slice(0);
+      transfer.push(msg.decoderJs, msg.decoderWasm);
+    }
+    sandboxFrame.contentWindow.postMessage(msg, "*", transfer);
   });
 }
 
@@ -168,10 +175,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   (async () => {
     const { url, format } = message;
-    const [buffer, decoderFiles] = await Promise.all([
-      fetchArrayBuffer(url),
-      getDecoderFiles(),
-    ]);
+    const buffer = await fetchArrayBuffer(url);
+    const decoderFiles = isGlbBuffer(buffer) ? null : await getDecoderFiles();
     const result = await convertInSandbox(buffer, format, decoderFiles);
     const blob = new Blob([result.output], { type: result.mimeType });
     const objectUrl = URL.createObjectURL(blob);

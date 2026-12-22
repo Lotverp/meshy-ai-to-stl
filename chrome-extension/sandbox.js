@@ -1498,15 +1498,26 @@ function glbToUsdz(buffer) {
   };
 }
 
+function isGlbBuffer(buffer) {
+  if (!buffer || buffer.byteLength < 12) return false;
+  const view = new DataView(buffer);
+  return view.getUint32(0, true) === 0x46546c67 && view.getUint32(4, true) === 2;
+}
+
 async function convert(buffer, format, decoderJs, decoderWasm) {
-  const mod = await getMeshyModule(decoderJs, decoderWasm);
-  const result = mod.processMeshyFile(new Uint8Array(buffer));
-  if (!result?.success) throw new Error(result?.error || "Failed to decode .meshy.");
-  const glb = result.data instanceof Uint8Array
-    ? (result.data.byteOffset === 0 && result.data.byteLength === result.data.buffer.byteLength
-        ? result.data.buffer
-        : result.data.buffer.slice(result.data.byteOffset, result.data.byteOffset + result.data.byteLength))
-    : result.data;
+  let glb;
+  if (isGlbBuffer(buffer)) {
+    glb = buffer;
+  } else {
+    const mod = await getMeshyModule(decoderJs, decoderWasm);
+    const result = mod.processMeshyFile(new Uint8Array(buffer));
+    if (!result?.success) throw new Error(result?.error || "Failed to decode .meshy.");
+    glb = result.data instanceof Uint8Array
+      ? (result.data.byteOffset === 0 && result.data.byteLength === result.data.buffer.byteLength
+          ? result.data.buffer
+          : result.data.buffer.slice(result.data.byteOffset, result.data.byteOffset + result.data.byteLength))
+      : result.data;
+  }
 
   if (format === "glb") {
     const features = inspectGlbFeatures(glb);

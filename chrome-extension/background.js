@@ -185,25 +185,52 @@ chrome.notifications.onButtonClicked.addListener((notificationId, buttonIndex) =
 function isMeshyUrl(url) {
   if (!url || typeof url !== "string") return false;
   const clean = url.split("#")[0];
-  return /\.meshy(?:$|[?&])/i.test(clean) || clean.includes("misc/cdn-models");
+  if (/\.meshy(?:$|[?&])/i.test(clean) || clean.includes("misc/cdn-models")) return true;
+  // Direct resolved GLB assets served by Meshy CDN (e.g. Agent / Relief models)
+  return /^https:\/\/assets\.meshy\.ai\/.+\.glb(?:$|[?&])/i.test(clean);
+}
+
+function isDirectGlbUrl(url) {
+  return /\.glb(?:$|[?&])/i.test(String(url || "").split("#")[0]);
+}
+
+function modelDedupKey(url) {
+  try {
+    const u = new URL(url);
+    const path = u.pathname.replace(/^\/misc\/cdn-models/, "");
+    return path.replace(/\.(meshy|glb)$/i, "");
+  } catch {
+    return url;
+  }
 }
 
 function inferModelKind(url) {
   const lower = String(url || "").toLowerCase();
+  if (/[/_\-.]relief(?:[/_\-.?]|$)/.test(lower)) return "relief";
   if (/(?:rigging|rigged|[/_\-.]rig(?:[/_\-.?]|$)|skeleton|auto[_-]?rig)/.test(lower)) return "rig";
   if (/(?:retextur|textured|[/_\-.]tex(?:[/_\-.?]|$)|texture)/.test(lower)) return "retexture";
-  if (/(?:animat|motion|walk|run|idle)/.test(lower)) return "animate";
+  if (/(?:animat|motion|[/_\-.](?:walk|run|idle)(?:[/_\-.?]|$))/.test(lower)) return "animate";
   return "model";
 }
 
 function remember(tabId, url, { promote = true } = {}) {
   if (tabId < 0 || !isMeshyUrl(url)) return;
   const list = tabMeshyRequests.get(tabId) || [];
-  const existingIndex = list.findIndex((entry) => entry.url === url);
+  const key = modelDedupKey(url);
+  const existingIndex = list.findIndex((entry) => entry.url === url || (entry.key && entry.key === key));
   const now = Date.now();
 
   if (existingIndex !== -1) {
     const existing = list[existingIndex];
+    // Prefer direct resolved .glb over 302 .meshy redirect for the same model
+    if (isDirectGlbUrl(url) && !isDirectGlbUrl(existing.url)) {
+      existing.url = url;
+    } else if (existing.url !== url && isDirectGlbUrl(existing.url)) {
+      // Keep the direct .glb URL, just refresh timestamp/recency
+    } else {
+      existing.url = url;
+    }
+    existing.kind = inferModelKind(existing.url);
     existing.seenAt = now;
     if (promote && existingIndex > 0) {
       list.splice(existingIndex, 1);
@@ -212,7 +239,7 @@ function remember(tabId, url, { promote = true } = {}) {
     return;
   }
 
-  const entry = { url, kind: inferModelKind(url), seenAt: now };
+  const entry = { url, key, kind: inferModelKind(url), seenAt: now };
   if (promote) list.unshift(entry);
   else list.push(entry);
   tabMeshyRequests.set(tabId, list.slice(0, 50));
